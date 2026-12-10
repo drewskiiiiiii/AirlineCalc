@@ -73,6 +73,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
 @media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.kpi:nth-child(3){border-right:0}.grid2,.grid3{grid-template-columns:1fr}}
 @media (max-width:760px){.app{grid-template-columns:1fr}nav.side{position:static;height:auto;display:flex;overflow-x:auto;padding:0}nav.side .brand,nav.side .grp{display:none}nav.side a{border-left:0;border-bottom:2px solid transparent;white-space:nowrap}nav.side a.on{border-bottom-color:var(--blue)}.kpis{grid-template-columns:1fr 1fr}.split{grid-template-columns:1fr}.view{padding:16px}}
 @media print{nav.side,.top,.noprint,.btn{display:none!important}.app{display:block}body{background:#fff;color:#111}.view{max-width:none;padding:0}th,td{border-color:#ccc;color:#111}.muted,.dim{color:#555}.kpi .v{color:#111}.chart .ax{fill:#555}}
+.ledger td,.ledger th{padding:5px 8px;font-size:12px}
 </style>
 </head>
 <body>
@@ -271,7 +272,8 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         tspTrad: 90000, tspRoth: 60000, tspPct: 5, tspRothShare: 50, tspAllocation: 'C Fund 70% / S 20% / I 10%',
         payRaise: 3, longevityGrowth: 1.5,
         cp: { enabled: false, multiple: 8, atYOS: 12, commitYears: 3 },
-        guardPointsPerYear: 75, guardEndYOS: 22, agrStartYOS: 14
+        guardPointsPerYear: 75, guardEndYOS: 22, agrStartYOS: 14,
+        bonusAnnual: 0, bonusYears: 0, vaRating: 0, vaMonthly: 0
       },
       accounts: [
         { id: 'a1', name: 'Roth IRA', type: 'roth_ira', balance: 45000, monthly: 625, contribGrowth: 0, returnPct: '' },
@@ -280,7 +282,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       ],
       airline: {
         selected: ['DL', 'UA', 'AA', 'WN', 'AS'], primary: 'DL', aircraft: '737', upgradeYears: 8, retireAge: 65, entryDelay: 0,
-        creditHours: 950, employeePct: 10, rothShare: 50, profitScenario: 'historical', customProfitPct: 8
+        creditHours: 950, employeePct: 10, rothShare: 50, profitScenario: 'historical', customProfitPct: 8, perDiemAnnual: 0, savePct: 0
       },
       assumptions: {
         returnScenario: 'moderate', conservative: 5, moderate: 7, aggressive: 9, customReturn: 7, inflation: 2.5, colaPct: 2.5, limitIndexing: 2.5,
@@ -491,7 +493,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       const yos = M.yos + t;
       const R = opts.returns ? opts.returns[t] : (sc.returnPct);
       const retired = age >= sc.retireAge;
-      const row = { age, year, yos: null, milBase: 0, phase: [], seat: null, milPay: 0, milAllow: 0, cp: 0, guardPay: 0, airPay: 0, profitSharing: 0, spillCash: 0,
+      const row = { age, year, yos: null, milBase: 0, bonus: 0, va: 0, vaOffset: 0, perDiem: 0, airSave: 0, phase: [], seat: null, milPay: 0, milAllow: 0, cp: 0, guardPay: 0, airPay: 0, profitSharing: 0, spillCash: 0,
         empContrib: 0, govContrib: 0, employerContrib: 0, psToRetire: 0, personalContrib: 0, growth: 0, pension: 0, ss: 0, withdrawal: 0, tax: 0 };
       const add = (k, v, kind) => { bal[k] += v; if (kind) row[kind] += v; };
       const contrib = {}; // account -> contributions this year (for mid-year growth)
@@ -520,6 +522,9 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
             row.cp = basePayAt(yos) * (M.cp.multiple || 0);
           }
         }
+        if (M.bonusAnnual > 0 && t < (M.bonusYears || 0)) { // aviation bonus (AvB) contract, paid only while on active duty
+          row.bonus = M.bonusAnnual * milFrac;
+        }
       }
       // --- Guard / Reserve participation ---
       if (sc.path === 'guard' && yos >= sc.sepYOS && yos < sc.guardEndYOS && !retired) {
@@ -538,6 +543,9 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         const hours = sc.creditHours * (airService < 1 ? (al.pay.firstYearHours ?? 1) : 1);
         row.airPay = hourlyRate(al, sc.aircraft, seat, longevity, year) * hours * airFrac;
         row.hourly = hourlyRate(al, sc.aircraft, seat, longevity, year);
+        row.perDiem = (p.airline.perDiemAnnual || 0) * idx(infl, t) * airFrac; // non-taxable under an accountable plan; not plan compensation
+        row.airSave = row.airPay * (p.airline.savePct || 0) / 100; // extra saving into the taxable brokerage beyond the 401(k)
+        if (row.airSave > 0) { put('taxable', row.airSave); taxableBasis += row.airSave; row.personalContrib += row.airSave; }
         const ps = row.airPay * profitPct(al, sc) / 100;
         const rr = al.retirement;
         const psRet = ps * (rr.profitSharingToRetirementPct || 0) / 100;
@@ -584,10 +592,16 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         pensionPay = pensionPay ? pensionPay * (1 + (A.colaPct ?? infl) / 100) : pension.monthlyAtStart * 12;
         row.pension = pensionPay * (age === Math.floor(pension.startAge) ? 1 - (pension.startAge % 1) : 1);
       }
+      // VA disability: tax-free, COLA'd, from separation. Below a 50% rating there is no concurrent receipt (CRDP),
+      // so retired pay is waived dollar-for-dollar for the VA amount.
+      if (M.vaMonthly > 0 && age + 1 > sepAge) {
+        row.va = M.vaMonthly * 12 * idx(infl, t) * clamp(age + 1 - sepAge, 0, 1);
+        if ((+M.vaRating || 0) < 50 && row.pension > 0) { row.vaOffset = Math.min(row.pension, row.va); row.pension -= row.vaOffset; }
+      }
       if (age >= P.ssClaimAge) row.ss = (P.ssBenefitMonthly || 0) * 12 * ssClaimFactor(P.ssClaimAge) * idx(infl, t);
 
       // --- Taxes on working-year income ---
-      const earnedOrd = row.milPay + row.cp + row.guardPay + row.airPay + row.profitSharing + row.spillCash - tradDeferrals;
+      const earnedOrd = row.milPay + row.cp + row.bonus + row.guardPay + row.airPay + row.profitSharing + row.spillCash - tradDeferrals;
       const stateBase = earnedOrd + (A.statePensionExempt ? 0 : row.pension);
 
       // --- Retirement withdrawals ---
@@ -599,7 +613,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         if (A.withdrawalStrategy === 'percent') w = tot * wr;
         else if (A.withdrawalStrategy === 'needs') {
           const need = P.spending * idx(infl, t);
-          w = Math.max(0, need - (row.pension + row.ss) * 0.85) / 0.85;
+          w = Math.max(0, need - (row.pension + row.ss) * 0.85 - row.va) / 0.85;
         } else {
           if (retireWithdrawal == null) retireWithdrawal = tot * wr; else retireWithdrawal *= 1 + infl / 100;
           w = retireWithdrawal;
@@ -630,7 +644,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       // Reinvested cash flows (assumptions): share of pension while working, profit sharing, CP, spill paid as cash.
       if (!retired) {
         const mr = marginalRate(earnedOrd + row.pension, filing, year, infl) + (P.stateTaxRate || 0) / 100;
-        const reinv = (row.pension * (A.pensionInvestPct || 0) + row.profitSharing * (A.profitInvestPct || 0) + row.cp * (A.cpInvestPct || 0) + row.spillCash * 100) / 100 * (1 - mr);
+        const reinv = (row.pension * (A.pensionInvestPct || 0) + row.profitSharing * (A.profitInvestPct || 0) + (row.cp + row.bonus) * (A.cpInvestPct || 0) + row.spillCash * 100) / 100 * (1 - mr);
         if (reinv > 0) { put('taxable', reinv); taxableBasis += reinv; row.personalContrib += reinv; }
       }
 
@@ -644,11 +658,11 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       row.balances = { ...bal };
       row.total = invest();
       row.retirementAssets = row.total - bal.cash;
-      row.gross = row.milPay + row.milAllow + row.cp + row.guardPay + row.airPay + row.profitSharing + row.spillCash + row.pension + row.ss;
+      row.gross = row.milPay + row.milAllow + row.cp + row.bonus + row.guardPay + row.airPay + row.perDiem + row.profitSharing + row.spillCash + row.pension + row.va + row.ss;
       cumGross += row.gross; cumNet += row.gross - row.tax; cumPension += row.pension;
       row.cumGross = cumGross; row.cumNet = cumNet; row.cumPension = cumPension;
       row.deflator = idx(infl, t);
-      row.income = row.pension + row.ss + row.withdrawal;
+      row.income = row.pension + row.va + row.ss + row.withdrawal;
       row.afterTaxIncome = retired ? row.income - row.tax : null;
       rows.push(row);
     }
@@ -673,11 +687,11 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
     // Financial independence: first age where wr% of portfolio + pension >= spending (both nominal).
     let fiAge = null;
     for (const r of rows) {
-      if (r.total * p.assumptions.withdrawalRate / 100 + r.pension >= p.personal.spending * r.deflator) { fiAge = r.age; break; }
+      if (r.total * p.assumptions.withdrawalRate / 100 + r.pension + r.va >= p.personal.spending * r.deflator) { fiAge = r.age; break; }
     }
     const retAfterTax = ret.income - ret.tax;
     const spendNominal = p.personal.spending * ret.deflator;
-    const guaranteed = ret.pension + (ret.ss || 0);
+    const guaranteed = ret.pension + ret.va + (ret.ss || 0);
     const score = readiness({ afterTax: retAfterTax, spend: spendNominal, guaranteed, income: ret.income, depletedAge, total: pre.total, deflator: ret.deflator });
     const sumOf = (k, pred = () => true) => rows.filter(pred).reduce((s, r) => s + (r[k] || 0), 0);
     const working = r => r.age < sc.retireAge;
@@ -697,7 +711,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       employeeContribTotal: sumOf('empContrib', working), govContribTotal: sumOf('govContrib', working), personalContribTotal: sumOf('personalContrib', working),
       growthTotal: sumOf('growth', working),
       avgAnnualRetireContrib: airRows.length ? airRows.reduce((s, r) => s + r.empContrib + r.employerContrib + r.psToRetire, 0) / airRows.length : 0,
-      retireIncome: { pension: ret.pension, ss: ret.ss, withdrawal: ret.withdrawal, total: ret.income, tax: ret.tax, afterTax: retAfterTax, monthly: ret.income / 12, afterTaxMonthly: retAfterTax / 12, real: ret.income / ret.deflator, afterTaxReal: retAfterTax / ret.deflator },
+      retireIncome: { pension: ret.pension, va: ret.va, ss: ret.ss, withdrawal: ret.withdrawal, total: ret.income, tax: ret.tax, afterTax: retAfterTax, monthly: ret.income / 12, afterTaxMonthly: retAfterTax / 12, real: ret.income / ret.deflator, afterTaxReal: retAfterTax / ret.deflator },
       balancesAt, depletedAge, fiAge, wealthAtRetire: pre.wealth, lifetimeEarnings: at(sc.retireAge - 1).cumGross, lifetimeNet: at(sc.retireAge - 1).cumNet,
       score, spendNominal, limitHitYears: rows.filter(r => r.limitHit).length
     };
@@ -1029,7 +1043,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
   const S = { profile: null, db: null, view: 'dashboard', cache: new Map(), afterRender: [], wizStep: 0, airSel: 'DL', airAc: '737', mc: null, editScenario: null };
   const clone = o => JSON.parse(JSON.stringify(o));
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const VIEWS = [['dashboard', 'Dashboard'], ['compare', 'Airline comparison'], ['scenarios', 'Scenarios'], ['income', 'Retirement income'], ['analysis', 'What-if & analysis'],
+  const VIEWS = [['dashboard', 'Dashboard'], ['compare', 'Airline comparison'], ['scenarios', 'Scenarios'], ['income', 'Retirement income'], ['ledger', 'Year-by-year'], ['analysis', 'What-if & analysis'],
     ['grp', 'Inputs'], ['military', 'Military retirement'], ['airlines', 'Airline database'], ['profile', 'Profile & accounts'], ['data', 'Data & methodology']];
 
   // ---------- formatting ----------
@@ -1191,6 +1205,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         <div class="panel"><h2>Career comparison <small>portfolio + pension value</small></h2>${chartBox({ x: ages, series: comp.map((c, i) => ({ name: c.sc.name, color: colors[i], values: c.r.rows.filter(r => r.age <= 90).map(r => dv(r.wealth, r.deflator)) })), yFmt: yM, tipX: a => `Age ${a}` })}</div>
         <div class="panel"><h2>Retirement income by source</h2>${chartBox({ type: 'bar', stacked: true, x: rows.filter(r => r.age >= m.retireAge).map(r => r.age), series: [
           { name: 'Military pension', color: C.blue, values: rows.filter(r => r.age >= m.retireAge).map(r => dv(r.pension, r.deflator)) },
+          { name: 'VA disability', color: C.teal, values: rows.filter(r => r.age >= m.retireAge).map(r => dv(r.va, r.deflator)) },
           { name: 'Social Security', color: C.violet, values: rows.filter(r => r.age >= m.retireAge).map(r => dv(r.ss, r.deflator)) },
           { name: 'Portfolio withdrawals', color: C.green, values: rows.filter(r => r.age >= m.retireAge).map(r => dv(r.withdrawal, r.deflator)) }], yFmt: yM, tipX: a => `Age ${a}` })}</div>
         <div class="panel"><h2>Contribution breakdown <small>per working year</small></h2>${chartBox({ type: 'bar', stacked: true, x: working.map(r => r.age), series: [
@@ -1265,6 +1280,10 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         ${field('military.guardEndYOS', 'Guard/Reserve until total YOS')}
         ${field('military.customPensionMonthly', 'Custom pension estimate', { suffix: "$/mo, today's $" })}
         ${field('military.customPensionStartAge', 'Custom pension start age')}
+${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [10, '10%'], [20, '20%'], [30, '30%'], [40, '40%'], [50, '50%'], [60, '60%'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%']], help: 'Under 50%, retired pay is reduced by the VA amount (no concurrent receipt)' })}
+        ${field('military.vaMonthly', 'VA compensation', { suffix: "$/mo, today's $", help: 'Tax-free. From the VA rate table for your rating and dependents' })}
+        ${field('military.bonusAnnual', 'Aviation bonus (AvB)', { suffix: '$/yr' })}
+        ${field('military.bonusYears', 'Bonus years remaining', { help: 'Paid only while on active duty' })}
         ${field('military.cp.enabled', 'BRS Continuation Pay', { type: 'b', cb: 'Include' })}
         ${field('military.cp.multiple', 'Continuation Pay multiple', { suffix: '× monthly base', help: '2.5-13× (active duty)' })}
         ${field('military.cp.atYOS', 'Continuation Pay at YOS', { help: 'Requires a 3-yr commitment; paid only if you serve it' })}
@@ -1432,6 +1451,8 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       <table><thead><tr><th>Leave at YOS</th><th>Age</th><th>Pension/mo</th><th>Portfolio at retire</th><th>Portfolio + pension value</th><th>After-tax income yr 1</th><th>Δ value vs. ${sep0} YOS</th><th>Δ income vs. ${sep0} YOS</th></tr></thead><tbody>
       ${longer.map(({ y, s }) => { const m = scenarioMetrics(s); return `<tr><td>${y}${y >= 20 ? ' <span class="tag ok">pension</span>' : ''}</td><td>${ageFmt(p.personal.age + y - p.military.yos)}</td><td>${s.pension.eligible ? money(m.pen) : '—'}</td><td>${money(m.port)}</td><td>${money(m.wealth)}</td><td>${money(m.inc)}</td><td class="${m.wealth - l0.wealth >= 0 ? 'pos' : 'neg'}">${money(m.wealth - l0.wealth)}</td><td class="${m.inc - l0.inc >= 0 ? 'pos' : 'neg'}">${money(m.inc - l0.inc)}</td></tr>`; }).join('')}
       </tbody></table>
+      ${(() => { const pre = longer.filter(x => x.y < 20); if (pre.length < 2) return ''; const a = scenarioMetrics(pre[0].s), b = scenarioMetrics(pre[pre.length - 1].s), yrs = pre[pre.length - 1].y - pre[0].y; const per = (b.wealth - a.wealth) / yrs;
+        return `<p>Each extra year before 20 changes retirement value (portfolio + pension) by about <b class="${per >= 0 ? 'pos' : 'neg'}">${money(per)}</b> per year, mostly from later airline seniority.</p>`; })()}
       <p class="dim">Each extra military year delays airline seniority by a year (later captain upgrade, fewer years at top pay) but may add pension eligibility. Seniority is assumed to start at airline entry.</p>`;
   }
   function scenarioEditor(sc) {
@@ -1471,6 +1492,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
     const tradW = ret.tradWithdrawal || 0;
     const lines = [
       ['Military pension', ri.pension, 'Guaranteed, COLA-adjusted', 'Ordinary income (federal); state varies'],
+      ...(ri.va ? [['VA disability compensation', ri.va, 'Guaranteed, COLA-adjusted', 'Tax-free']] : []),
       ['Social Security', ri.ss, 'Estimate (current law)', 'Up to 85% federally taxable'],
       ['Traditional TSP / 401(k) / IRA / cash balance withdrawals', tradW, 'Estimate', 'Ordinary income'],
       ['Roth TSP / 401(k) / IRA and taxable withdrawals', ri.withdrawal - tradW, 'Estimate', 'Roth tax-free; taxable: gains at LTCG rate']
@@ -1504,6 +1526,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       <h2>Income by year <small>${dollarsLabel()}</small></h2>
       ${chartBox({ type: 'bar', stacked: true, x: rows.map(r => r.age), series: [
         { name: 'Military pension', color: C.blue, values: rows.map(r => dv(r.pension, r.deflator)) },
+        { name: 'VA disability', color: C.teal, values: rows.map(r => dv(r.va, r.deflator)) },
         { name: 'Social Security', color: C.violet, values: rows.map(r => dv(r.ss, r.deflator)) },
         { name: 'Portfolio withdrawals', color: C.green, values: rows.map(r => dv(r.withdrawal, r.deflator)) }], yFmt: yM, tipX: a => `Age ${a}` })}
       <h2>Projected balance by age</h2>
@@ -1640,6 +1663,10 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       ${field('military.tspPct', 'TSP contribution', { suffix: '% of base pay' })}${field('military.tspRothShare', 'Share of TSP contribution to Roth', { suffix: '%' })}
       ${field('military.tspAllocation', 'TSP allocation', { type: 'text' })}${field('military.payRaise', 'Expected annual pay raise', { suffix: '%' })}
       ${field('military.longevityGrowth', 'Promotion/longevity growth', { suffix: '%/yr' })}
+      ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [10, '10%'], [20, '20%'], [30, '30%'], [40, '40%'], [50, '50%'], [60, '60%'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%']], help: 'Under 50%, retired pay is reduced by the VA amount (no concurrent receipt)' })}
+        ${field('military.vaMonthly', 'VA compensation', { suffix: "$/mo, today's $", help: 'Tax-free. From the VA rate table for your rating and dependents' })}
+        ${field('military.bonusAnnual', 'Aviation bonus (AvB)', { suffix: '$/yr' })}
+        ${field('military.bonusYears', 'Bonus years remaining', { help: 'Paid only while on active duty' })}
       </div><p class="dim">BRS government contributions are calculated automatically: 1% automatic (vests at 2 YOS) + matching up to 4% (starting at 2 YOS). Current match: ${S.profile.military.retirementSystem === 'BRS' ? `${Math.min(S.profile.military.tspPct, 3) + 0.5 * Math.max(0, Math.min(S.profile.military.tspPct - 3, 2))}% + 1% automatic` : 'none (legacy system)'}.</p>`;
     if (show(2)) h += `<h2>C. Financial baseline</h2>${all ? '<p class="muted">Edit accounts in the table below.</p>' : `<div class="fields">${S.profile.accounts.map((a, k) => field(`accounts.${k}.balance`, `${a.name} balance`) + field(`accounts.${k}.monthly`, `${a.name} monthly contribution`)).join('')}</div><p class="dim">Add more accounts (other 401(k), traditional IRA, etc.) later under Profile & accounts.</p>`}`;
     if (show(3)) h += `<h2>D. Airline career</h2><div class="row">${S.db.map(a => `<label class="row"><input type="checkbox" data-arr="airline.selected" value="${a.id}" ${S.profile.airline.selected.includes(a.id) ? 'checked' : ''}>${esc(a.name)}</label>`).join('')}</div><div class="fields" style="margin-top:12px">
@@ -1647,7 +1674,9 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       ${field('airline.entryDelay', 'Years between separation and airline start', { step: 0.25 })}
       ${field('airline.upgradeYears', 'Years to Captain upgrade')}${field('airline.retireAge', 'Airline retirement age', { help: 'FAA Part 121 limit is 65' })}
       ${field('airline.creditHours', 'Annual credit hours', { help: 'Typical 900-1,000' })}${field('airline.employeePct', 'Your 401(k) deferral', { suffix: '% of pay' })}
-      ${field('airline.rothShare', 'Share of deferral to Roth', { suffix: '%' })}</div>
+      ${field('airline.rothShare', 'Share of deferral to Roth', { suffix: '%' })}
+      ${field('airline.savePct', 'Also invest in brokerage', { suffix: '% of airline pay', help: 'Savings beyond the 401(k)' })}
+      ${field('airline.perDiemAnnual', 'Per diem', { suffix: "$/yr, today's $", help: 'Non-taxable trip expense pay' })}</div>
       <p class="dim">Airline entry age = ${ageFmt(S.profile.personal.age + S.profile.military.sepYOS - S.profile.military.yos + (+S.profile.airline.entryDelay || 0))} · expected airline service ≈ ${Math.max(0, Math.min(S.profile.airline.retireAge, S.profile.personal.retireAge) - (S.profile.personal.age + S.profile.military.sepYOS - S.profile.military.yos)).toFixed(1)} years · position at entry: First Officer.</p>`;
     return h;
   }
@@ -1714,7 +1743,19 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         <p class="dim">Not modeled: Roth catch-up requirement for high earners, IRA income phase-outs (backdoor Roth assumed), RMDs, survivor benefit plan, VA disability, state-specific pension exemptions beyond the toggle.</p></details>
       <details><summary>Limitations</summary><p class="muted">This is a planning estimate, not financial, tax or legal advice. Airline contracts change; verify each airline's figures against the current collective bargaining agreement and plan documents. Military pay, pension formulas and Social Security can change by law.</p></details>`;
   }
-  const VIEW_FN = { dashboard, military, airlines, compare, scenarios, income, analysis, profile: profileView, data };
+  const LEDGER_COLS = [['Age', r => r.age, 1], ['Year', r => r.year, 1], ['Status', r => r.phase.join(' + ') + (r.seat ? ' ' + (r.seat === 'Captain' ? 'CA' : 'FO') : ''), 1],
+    ['Military pay', r => r.milPay + r.milAllow + r.cp + r.bonus + r.guardPay], ['Airline pay', r => r.airPay], ['Profit sharing', r => r.profitSharing + r.psToRetire], ['Per diem', r => r.perDiem],
+    ['Pension', r => r.pension], ['VA', r => r.va], ['Social Security', r => r.ss], ['Taxes (incl. FICA)', r => r.tax],
+    ['Your contributions', r => r.empContrib + r.personalContrib], ['Employer / gov.', r => r.employerContrib + r.govContrib + r.psToRetire], ['Investment growth', r => r.growth],
+    ['Withdrawals', r => r.withdrawal], ['Portfolio (end of yr)', r => r.total], ['Cum. after-tax income', r => r.cumNet]];
+  function ledger() {
+    const s = run(scById(activeId()));
+    return `<div class="row" style="justify-content:space-between"><span class="muted">${esc(scById(activeId()).name)} · ${dollarsLabel()} · every row is one year of the projection</span><button class="btn sm" data-act="ledgerCsv">Export CSV</button></div>
+      <div class="tbl-scroll" style="margin-top:10px"><table class="ledger"><thead><tr>${LEDGER_COLS.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>
+      ${s.rows.map(r => `<tr class="${r.age === s.summary.retireAge ? 'cell-sel' : ''}">${LEDGER_COLS.map(([, f, raw]) => `<td${raw === 1 && f === LEDGER_COLS[2][1] ? ' class="l"' : ''}>${raw ? esc(f(r)) : (f(r) ? money(dv(f(r), r.deflator)) : '<span class="dim">—</span>')}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>`;
+  }
+  const VIEW_FN = { ledger, dashboard, military, airlines, compare, scenarios, income, analysis, profile: profileView, data };
 
   // ---------- actions ----------
   function download(name, text, type = 'application/json') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
@@ -1757,6 +1798,11 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       } catch (e) { alert('Update failed: ' + e.message + '\nYour local data is unchanged.'); }
     },
     cmpMode: v => { S.profile.compare.mode = v; save(); render(); },
+    ledgerCsv: () => {
+      const s = run(scById(activeId())), q = v => `"${String(v).replace(/"/g, '""')}"`;
+      const lines = [LEDGER_COLS.map(c => q(c[0])).join(','), ...s.rows.map(r => LEDGER_COLS.map(([, f, raw]) => q(raw ? f(r) : Math.round(dv(f(r), r.deflator)))).join(','))];
+      download('year-by-year.csv', lines.join('\n'), 'text/csv');
+    },
     csv, print: () => { S.view = 'compare'; render(); setTimeout(() => window.print(), 300); },
     activate: id => { S.profile.ui.active = id; save(); S.view = 'dashboard'; render(); },
     dup: id => { const sc = clone(scById(id)); sc.id = 'u' + Date.now(); sc.name = sc.name + ' (copy)'; delete sc.builtin; S.profile.scenarios.push(sc); S.editScenario = sc.id; save(); render(); },

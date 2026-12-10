@@ -193,7 +193,7 @@
       const yos = M.yos + t;
       const R = opts.returns ? opts.returns[t] : (sc.returnPct);
       const retired = age >= sc.retireAge;
-      const row = { age, year, yos: null, milBase: 0, phase: [], seat: null, milPay: 0, milAllow: 0, cp: 0, guardPay: 0, airPay: 0, profitSharing: 0, spillCash: 0,
+      const row = { age, year, yos: null, milBase: 0, bonus: 0, va: 0, vaOffset: 0, perDiem: 0, airSave: 0, phase: [], seat: null, milPay: 0, milAllow: 0, cp: 0, guardPay: 0, airPay: 0, profitSharing: 0, spillCash: 0,
         empContrib: 0, govContrib: 0, employerContrib: 0, psToRetire: 0, personalContrib: 0, growth: 0, pension: 0, ss: 0, withdrawal: 0, tax: 0 };
       const add = (k, v, kind) => { bal[k] += v; if (kind) row[kind] += v; };
       const contrib = {}; // account -> contributions this year (for mid-year growth)
@@ -222,6 +222,9 @@
             row.cp = basePayAt(yos) * (M.cp.multiple || 0);
           }
         }
+        if (M.bonusAnnual > 0 && t < (M.bonusYears || 0)) { // aviation bonus (AvB) contract, paid only while on active duty
+          row.bonus = M.bonusAnnual * milFrac;
+        }
       }
       // --- Guard / Reserve participation ---
       if (sc.path === 'guard' && yos >= sc.sepYOS && yos < sc.guardEndYOS && !retired) {
@@ -240,6 +243,9 @@
         const hours = sc.creditHours * (airService < 1 ? (al.pay.firstYearHours ?? 1) : 1);
         row.airPay = hourlyRate(al, sc.aircraft, seat, longevity, year) * hours * airFrac;
         row.hourly = hourlyRate(al, sc.aircraft, seat, longevity, year);
+        row.perDiem = (p.airline.perDiemAnnual || 0) * idx(infl, t) * airFrac; // non-taxable under an accountable plan; not plan compensation
+        row.airSave = row.airPay * (p.airline.savePct || 0) / 100; // extra saving into the taxable brokerage beyond the 401(k)
+        if (row.airSave > 0) { put('taxable', row.airSave); taxableBasis += row.airSave; row.personalContrib += row.airSave; }
         const ps = row.airPay * profitPct(al, sc) / 100;
         const rr = al.retirement;
         const psRet = ps * (rr.profitSharingToRetirementPct || 0) / 100;
@@ -286,10 +292,16 @@
         pensionPay = pensionPay ? pensionPay * (1 + (A.colaPct ?? infl) / 100) : pension.monthlyAtStart * 12;
         row.pension = pensionPay * (age === Math.floor(pension.startAge) ? 1 - (pension.startAge % 1) : 1);
       }
+      // VA disability: tax-free, COLA'd, from separation. Below a 50% rating there is no concurrent receipt (CRDP),
+      // so retired pay is waived dollar-for-dollar for the VA amount.
+      if (M.vaMonthly > 0 && age + 1 > sepAge) {
+        row.va = M.vaMonthly * 12 * idx(infl, t) * clamp(age + 1 - sepAge, 0, 1);
+        if ((+M.vaRating || 0) < 50 && row.pension > 0) { row.vaOffset = Math.min(row.pension, row.va); row.pension -= row.vaOffset; }
+      }
       if (age >= P.ssClaimAge) row.ss = (P.ssBenefitMonthly || 0) * 12 * ssClaimFactor(P.ssClaimAge) * idx(infl, t);
 
       // --- Taxes on working-year income ---
-      const earnedOrd = row.milPay + row.cp + row.guardPay + row.airPay + row.profitSharing + row.spillCash - tradDeferrals;
+      const earnedOrd = row.milPay + row.cp + row.bonus + row.guardPay + row.airPay + row.profitSharing + row.spillCash - tradDeferrals;
       const stateBase = earnedOrd + (A.statePensionExempt ? 0 : row.pension);
 
       // --- Retirement withdrawals ---
@@ -301,7 +313,7 @@
         if (A.withdrawalStrategy === 'percent') w = tot * wr;
         else if (A.withdrawalStrategy === 'needs') {
           const need = P.spending * idx(infl, t);
-          w = Math.max(0, need - (row.pension + row.ss) * 0.85) / 0.85;
+          w = Math.max(0, need - (row.pension + row.ss) * 0.85 - row.va) / 0.85;
         } else {
           if (retireWithdrawal == null) retireWithdrawal = tot * wr; else retireWithdrawal *= 1 + infl / 100;
           w = retireWithdrawal;
@@ -332,7 +344,7 @@
       // Reinvested cash flows (assumptions): share of pension while working, profit sharing, CP, spill paid as cash.
       if (!retired) {
         const mr = marginalRate(earnedOrd + row.pension, filing, year, infl) + (P.stateTaxRate || 0) / 100;
-        const reinv = (row.pension * (A.pensionInvestPct || 0) + row.profitSharing * (A.profitInvestPct || 0) + row.cp * (A.cpInvestPct || 0) + row.spillCash * 100) / 100 * (1 - mr);
+        const reinv = (row.pension * (A.pensionInvestPct || 0) + row.profitSharing * (A.profitInvestPct || 0) + (row.cp + row.bonus) * (A.cpInvestPct || 0) + row.spillCash * 100) / 100 * (1 - mr);
         if (reinv > 0) { put('taxable', reinv); taxableBasis += reinv; row.personalContrib += reinv; }
       }
 
@@ -346,11 +358,11 @@
       row.balances = { ...bal };
       row.total = invest();
       row.retirementAssets = row.total - bal.cash;
-      row.gross = row.milPay + row.milAllow + row.cp + row.guardPay + row.airPay + row.profitSharing + row.spillCash + row.pension + row.ss;
+      row.gross = row.milPay + row.milAllow + row.cp + row.bonus + row.guardPay + row.airPay + row.perDiem + row.profitSharing + row.spillCash + row.pension + row.va + row.ss;
       cumGross += row.gross; cumNet += row.gross - row.tax; cumPension += row.pension;
       row.cumGross = cumGross; row.cumNet = cumNet; row.cumPension = cumPension;
       row.deflator = idx(infl, t);
-      row.income = row.pension + row.ss + row.withdrawal;
+      row.income = row.pension + row.va + row.ss + row.withdrawal;
       row.afterTaxIncome = retired ? row.income - row.tax : null;
       rows.push(row);
     }
@@ -375,11 +387,11 @@
     // Financial independence: first age where wr% of portfolio + pension >= spending (both nominal).
     let fiAge = null;
     for (const r of rows) {
-      if (r.total * p.assumptions.withdrawalRate / 100 + r.pension >= p.personal.spending * r.deflator) { fiAge = r.age; break; }
+      if (r.total * p.assumptions.withdrawalRate / 100 + r.pension + r.va >= p.personal.spending * r.deflator) { fiAge = r.age; break; }
     }
     const retAfterTax = ret.income - ret.tax;
     const spendNominal = p.personal.spending * ret.deflator;
-    const guaranteed = ret.pension + (ret.ss || 0);
+    const guaranteed = ret.pension + ret.va + (ret.ss || 0);
     const score = readiness({ afterTax: retAfterTax, spend: spendNominal, guaranteed, income: ret.income, depletedAge, total: pre.total, deflator: ret.deflator });
     const sumOf = (k, pred = () => true) => rows.filter(pred).reduce((s, r) => s + (r[k] || 0), 0);
     const working = r => r.age < sc.retireAge;
@@ -399,7 +411,7 @@
       employeeContribTotal: sumOf('empContrib', working), govContribTotal: sumOf('govContrib', working), personalContribTotal: sumOf('personalContrib', working),
       growthTotal: sumOf('growth', working),
       avgAnnualRetireContrib: airRows.length ? airRows.reduce((s, r) => s + r.empContrib + r.employerContrib + r.psToRetire, 0) / airRows.length : 0,
-      retireIncome: { pension: ret.pension, ss: ret.ss, withdrawal: ret.withdrawal, total: ret.income, tax: ret.tax, afterTax: retAfterTax, monthly: ret.income / 12, afterTaxMonthly: retAfterTax / 12, real: ret.income / ret.deflator, afterTaxReal: retAfterTax / ret.deflator },
+      retireIncome: { pension: ret.pension, va: ret.va, ss: ret.ss, withdrawal: ret.withdrawal, total: ret.income, tax: ret.tax, afterTax: retAfterTax, monthly: ret.income / 12, afterTaxMonthly: retAfterTax / 12, real: ret.income / ret.deflator, afterTaxReal: retAfterTax / ret.deflator },
       balancesAt, depletedAge, fiAge, wealthAtRetire: pre.wealth, lifetimeEarnings: at(sc.retireAge - 1).cumGross, lifetimeNet: at(sc.retireAge - 1).cumNet,
       score, spendNominal, limitHitYears: rows.filter(r => r.limitHit).length
     };

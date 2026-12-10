@@ -65,3 +65,4 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
 @media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.kpi:nth-child(3){border-right:0}.grid2,.grid3{grid-template-columns:1fr}}
 @media (max-width:760px){.app{grid-template-columns:1fr}nav.side{position:static;height:auto;display:flex;overflow-x:auto;padding:0}nav.side .brand,nav.side .grp{display:none}nav.side a{border-left:0;border-bottom:2px solid transparent;white-space:nowrap}nav.side a.on{border-bottom-color:var(--blue)}.kpis{grid-template-columns:1fr 1fr}.split{grid-template-columns:1fr}.view{padding:16px}}
 @media print{nav.side,.top,.noprint,.btn{display:none!important}.app{display:block}body{background:#fff;color:#111}.view{max-width:none;padding:0}th,td{border-color:#ccc;color:#111}.muted,.dim{color:#555}.kpi .v{color:#111}.chart .ax{fill:#555}}
+.ledger td,.ledger th{padding:5px 8px;font-size:12px}

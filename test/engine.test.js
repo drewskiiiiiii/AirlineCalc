@@ -158,4 +158,25 @@ t('TSP statement: labeled balances and L fund dollars -> allocation from dollars
 t('TSP statement: total only -> all Traditional, with a note', () => {
   const r = parseTspStatement('Account balance $12,345.67'); assert.equal(r.tspTrad, 12345.67); assert.equal(r.tspRoth, 0); assert(r.notes.length);
 });
+t('VA under 50%: retired pay waived dollar-for-dollar (no CRDP); VA itself tax-free', () => {
+  const p = flat(); p.military.vaMonthly = 1000; p.military.vaRating = 40;
+  const r = sim(p, { path: 'ad', sepYOS: 20 }).rows.find(x => x.age === 43);
+  near(r.va, 12000 * Math.pow(1.025, 9), 0.01); near(r.vaOffset, r.va, 0.01);
+  const q = flat(); const g = sim(q, { path: 'ad', sepYOS: 20 }).rows.find(x => x.age === 43);
+  near(r.pension + r.va, g.pension, 0.01, 'total cash unchanged'); assert(r.tax < g.tax, 'less tax');
+});
+t('VA at 50%+: concurrent receipt, pension not reduced', () => {
+  const p = flat(); p.military.vaMonthly = 2000; p.military.vaRating = 70;
+  const r = sim(p, { path: 'ad', sepYOS: 20 }).rows.find(x => x.age === 43);
+  assert.equal(r.vaOffset, 0); near(r.pension, sim(flat(), { path: 'ad', sepYOS: 20 }).rows.find(x => x.age === 43).pension, 0.01);
+});
+t('Aviation bonus paid only for contract years while on active duty', () => {
+  const p = flat(); p.military.bonusAnnual = 35000; p.military.bonusYears = 4;
+  const rows = sim(p, { path: 'separate', sepYOS: 14, airline: 'DL' }).rows;
+  assert.equal(rows[0].bonus, 35000); assert.equal(rows[1].bonus, 35000); assert.equal(rows[2].bonus, 0);
+});
+t('Airline savings %: invested into taxable brokerage', () => {
+  const p = flat(); p.airline.savePct = 10;
+  const r = sim(p, { path: 'separate', sepYOS: 12, airline: 'DL' }).rows[0]; near(r.airSave, r.airPay * 0.1, 0.01);
+});
 console.log(`${n} tests passed (incl. parser)`);

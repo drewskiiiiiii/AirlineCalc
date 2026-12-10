@@ -11,7 +11,8 @@
         tspTrad: 90000, tspRoth: 60000, tspPct: 5, tspRothShare: 50, tspAllocation: 'C Fund 70% / S 20% / I 10%',
         payRaise: 3, longevityGrowth: 1.5,
         cp: { enabled: false, multiple: 8, atYOS: 12, commitYears: 3 },
-        guardPointsPerYear: 75, guardEndYOS: 22, agrStartYOS: 14
+        guardPointsPerYear: 75, guardEndYOS: 22, agrStartYOS: 14,
+        bonusAnnual: 0, bonusYears: 0, vaRating: 0, vaMonthly: 0
       },
       accounts: [
         { id: 'a1', name: 'Roth IRA', type: 'roth_ira', balance: 45000, monthly: 625, contribGrowth: 0, returnPct: '' },
@@ -20,7 +21,7 @@
       ],
       airline: {
         selected: ['DL', 'UA', 'AA', 'WN', 'AS'], primary: 'DL', aircraft: '737', upgradeYears: 8, retireAge: 65, entryDelay: 0,
-        creditHours: 950, employeePct: 10, rothShare: 50, profitScenario: 'historical', customProfitPct: 8
+        creditHours: 950, employeePct: 10, rothShare: 50, profitScenario: 'historical', customProfitPct: 8, perDiemAnnual: 0, savePct: 0
       },
       assumptions: {
         returnScenario: 'moderate', conservative: 5, moderate: 7, aggressive: 9, customReturn: 7, inflation: 2.5, colaPct: 2.5, limitIndexing: 2.5,
