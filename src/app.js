@@ -1,10 +1,10 @@
 /* UI layer. Reads/writes the profile and airline DB, calls Engine for every number, draws with Charts. */
 (function () {
   const E = Engine, D = Defaults, $ = s => document.querySelector(s);
-  const S = { profile: null, db: null, view: 'dashboard', cache: new Map(), afterRender: [], wizStep: 0, airSel: 'DL', airAc: '737', mc: null, editScenario: null };
+  const S = { profile: null, db: null, view: 'simple', cache: new Map(), afterRender: [], wizStep: 0, airSel: 'DL', airAc: '737', mc: null, editScenario: null };
   const clone = o => JSON.parse(JSON.stringify(o));
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const VIEWS = [['dashboard', 'Dashboard'], ['compare', 'Airline comparison'], ['scenarios', 'Scenarios'], ['income', 'Retirement income'], ['ledger', 'Year-by-year'], ['analysis', 'What-if & analysis'],
+  const VIEWS = [['simple', 'Quick compare'], ['grp', 'Advanced'], ['dashboard', 'Dashboard'], ['compare', 'Airline comparison'], ['scenarios', 'Scenarios'], ['income', 'Retirement income'], ['ledger', 'Year-by-year'], ['analysis', 'What-if & analysis'],
     ['grp', 'Inputs'], ['military', 'Military retirement'], ['airlines', 'Airline database'], ['profile', 'Profile & accounts'], ['data', 'Data & methodology']];
 
   // ---------- formatting ----------
@@ -52,7 +52,7 @@
     if (o.options) input = `<select ${data}>${o.options.map(x => { const [val, lab] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(val)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(lab)}</option>`; }).join('')}</select>`;
     else if (o.type === 'b') input = `<label class="row"><input type="checkbox" ${data} data-t="b" ${v ? 'checked' : ''}> <span class="muted">${esc(o.cb || 'Yes')}</span></label>`;
     else input = `<input ${data} ${o.type === 'text' || o.type === 'date' ? `type="${o.type}"` : 'type="number" data-t="n"'} value="${esc(v)}" ${o.step ? `step="${o.step}"` : 'step="any"'} ${o.min != null ? `min="${o.min}"` : ''}>`;
-    return `<label class="f"><span>${esc(label)}${o.suffix ? ` <span class="dim">(${esc(o.suffix)})</span>` : ''}</span>${input}${o.help ? `<small>${o.help}</small>` : ''}</label>`;
+    return `<label class="f"><span><em>${esc(label)}${o.suffix ? ` <span class="dim">(${esc(o.suffix)})</span>` : ''}</em></span>${input}${o.help ? `<small>${o.help}</small>` : ''}</label>`;
   }
   function dbField(i, path, label, o = {}) {
     const v = getP(S.db[i], path), data = `data-db="${i}.${path}"`;
@@ -68,7 +68,9 @@
     let val = el.dataset.t === 'n' ? (el.value === '' ? '' : +el.value) : el.dataset.t === 'b' ? el.checked : el.value;
     if (el.tagName === 'SELECT' && el.value !== '' && !isNaN(+el.value) && (el.dataset.p ? typeof getP(S.profile, el.dataset.p) === 'number' || el.dataset.p === 'ui.whatif.val' : false)) val = +el.value;
     const rr = () => { if (!S.rendering) render(); }; // a blur caused by our own re-render must not re-render again
-    if (el.dataset.p) { setP(S.profile, el.dataset.p, val); save(); rr(); }
+    if (el.dataset.p === 'airline.creditHoursMonthly') { S.profile.airline.creditHours = val * 12; save(); rr(); }
+    else if (el.dataset.p === 'assumptions.customReturn' && S.view === 'simple') { S.profile.assumptions.customReturn = val; S.profile.assumptions.returnScenario = 'custom'; save(); rr(); }
+    else if (el.dataset.p) { setP(S.profile, el.dataset.p, val); save(); rr(); }
     else if (el.dataset.db) { const [i, ...rest] = el.dataset.db.split('.'); setP(S.db[+i], rest.join('.'), val); save(); rr(); }
     else if (el.dataset.arr) {
       const arr = getP(S.profile, el.dataset.arr);
@@ -94,10 +96,12 @@
   }
   function topbar() {
     const a = S.profile.assumptions;
+    const adv = S.view !== 'simple';
     $('#top').innerHTML = `<h1>${esc(VIEWS.find(v => v[0] === S.view)?.[1] || '')}</h1>
-      <label>Scenario <select data-p="ui.active">${allScenarios().map(s => `<option value="${s.id}" ${s.id === activeId() ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
-      <label>Returns <select data-p="assumptions.returnScenario">${[['conservative', `Conservative ${a.conservative}%`], ['moderate', `Moderate ${a.moderate}%`], ['aggressive', `Aggressive ${a.aggressive}%`], ['custom', `Custom ${a.customReturn}%`]].map(([v, l]) => `<option value="${v}" ${a.returnScenario === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label>Profit sharing <select data-p="airline.profitScenario">${[['conservative', 'Conservative'], ['historical', 'Historical avg'], ['optimistic', 'Optimistic'], ['custom', `Custom ${S.profile.airline.customProfitPct}%`]].map(([v, l]) => `<option value="${v}" ${S.profile.airline.profitScenario === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${adv ? '' : '<button class="btn sm" data-act="wizard">Guided setup</button>'}
+      <label ${adv ? '' : 'hidden'}>Scenario <select data-p="ui.active">${allScenarios().map(s => `<option value="${s.id}" ${s.id === activeId() ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      <label ${adv ? '' : 'hidden'}>Returns <select data-p="assumptions.returnScenario">${[['conservative', `Conservative ${a.conservative}%`], ['moderate', `Moderate ${a.moderate}%`], ['aggressive', `Aggressive ${a.aggressive}%`], ['custom', `Custom ${a.customReturn}%`]].map(([v, l]) => `<option value="${v}" ${a.returnScenario === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label ${adv ? '' : 'hidden'}>Profit sharing <select data-p="airline.profitScenario">${[['conservative', 'Conservative'], ['historical', 'Historical avg'], ['optimistic', 'Optimistic'], ['custom', `Custom ${S.profile.airline.customProfitPct}%`]].map(([v, l]) => `<option value="${v}" ${S.profile.airline.profitScenario === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <span class="pill"><button data-act="dollars" data-arg="0" class="${real() ? '' : 'on'}">Nominal $</button><button data-act="dollars" data-arg="1" class="${real() ? 'on' : ''}">Today's $</button></span>`;
   }
   function render() { S.rendering = true; try { renderInner(); } finally { S.rendering = false; } }
@@ -107,7 +111,7 @@
     topbar();
     document.querySelectorAll('nav.side a').forEach(a => a.classList.toggle('on', a.dataset.arg === S.view));
     const y = window.scrollY;
-    $('#view').innerHTML = (VIEW_FN[S.view] || VIEW_FN.dashboard)();
+    $('#view').innerHTML = (VIEW_FN[S.view] || VIEW_FN.simple)();
     S.afterRender.forEach(f => f());
     window.scrollTo(0, y);
     renderWizard(); renderTspModal();
@@ -674,9 +678,9 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
 
   function renderWizard() {
     const w = $('#wiz'); if (!w) return;
-    if (S.profile.onboarded && !S.wizOpen) { w.innerHTML = ''; return; }
+    if (!S.wizOpen) { w.innerHTML = ''; return; } // guided setup is optional (Profile → Re-run guided assessment)
     const names = ['Personal', 'Military career', 'Financial baseline', 'Airline career'];
-    w.innerHTML = `<div class="wiz"><div class="box"><div class="row" style="justify-content:space-between"><div><b style="font-size:16px">Initial assessment</b><div class="muted">Four short steps. Answers save automatically and can be edited later.</div></div>${S.profile.onboarded ? '<button class="btn sm" data-act="closeWiz">Close</button>' : ''}</div>
+    w.innerHTML = `<div class="wiz"><div class="box"><div class="row" style="justify-content:space-between"><div><b style="font-size:16px">Initial assessment</b><div class="muted">Four short steps. Answers save automatically and can be edited later.</div></div><button class="btn sm" data-act="closeWiz">Close</button></div>
       <div class="steps">${names.map((n, k) => `<span class="${k === S.wizStep ? 'on' : k < S.wizStep ? 'done' : ''}">${k + 1}. ${n}</span>`).join('')}</div>
       ${assessForms(false, S.wizStep)}
       <div class="row" style="justify-content:space-between;margin-top:18px"><button class="btn" data-act="wizBack" ${S.wizStep ? '' : 'disabled'}>Back</button>${S.wizStep < 3 ? '<button class="btn pri" data-act="wizNext">Continue</button>' : '<button class="btn pri" data-act="wizDone">Build my projections</button>'}</div></div></div>`;
@@ -704,6 +708,108 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
         <p class="dim">Not modeled: Roth catch-up requirement for high earners, IRA income phase-outs (backdoor Roth assumed), RMDs, survivor benefit plan, VA disability, state-specific pension exemptions beyond the toggle.</p></details>
       <details><summary>Limitations</summary><p class="muted">This is a planning estimate, not financial, tax or legal advice. Airline contracts change; verify each airline's figures against the current collective bargaining agreement and plan documents. Military pay, pension formulas and Social Security can change by law.</p></details>`;
   }
+  // ---------- Quick compare: one-page early exit vs. 20-year comparison ----------
+  function simplePaths() {
+    const p = S.profile, m = p.military, prim = p.airline.primary;
+    const early = { id: 'q-early', name: `Leave at ${m.sepYOS} YOS → ${prim}`, path: p.ui.guard ? 'guard' : (m.sepYOS >= 20 ? 'ad' : 'separate'), sepYOS: m.sepYOS, airline: prim };
+    const pension = { id: 'q-20', name: `Retire at 20 → ${prim}`, path: 'ad', sepYOS: Math.max(20, m.yos), airline: prim };
+    return { early, pension };
+  }
+  function simple() {
+    const p = S.profile, m = p.military, a = p.airline, ui = p.ui;
+    ui.qPath ??= 'early'; ui.qChart ??= 'wealth';
+    const { early, pension } = simplePaths();
+    const E1 = run(early), P1 = run(pension);
+    const act = ui.qPath === 'early' ? E1 : P1, oth = ui.qPath === 'early' ? P1 : E1;
+    const at = (s, age) => s.rows.find(r => r.age === age) || s.rows[s.rows.length - 1];
+    const air65 = Math.min(a.retireAge, 65);
+    const valAt = (s, age) => { const r = at(s, age); return dv(r.wealth, r.deflator); };
+    const earnTo = (s, age) => { const r = at(s, age - 1); return dv(r.cumNet, r.deflator); };
+    const dEarn = earnTo(act, air65) - earnTo(oth, air65);
+    const penLife = s => s.rows.filter(r => r.age <= 90).reduce((x, r) => x + dv(r.pension + r.va, r.deflator), 0);
+    const ePen = E1.pension, pPen = P1.pension;
+    const adv = valAt(E1, air65) - valAt(P1, air65), base = Math.max(1, valAt(P1, air65));
+    const rec = adv / base > 0.05 ? ['Leaving early comes out ahead', 'blue', `About ${money(adv)} more in portfolio + pension value at ${air65}, from earlier airline seniority.`]
+      : adv / base < -0.05 ? ['Staying to 20 comes out ahead', 'pos', `About ${money(-adv)} more at ${air65}, from the pension${pPen.eligible ? ` (${money(pPen.monthlyAtStart)}/mo)` : ''} and its COLA.`]
+      : ['Roughly even', 'amber', `Both paths land within ${money(Math.abs(adv))} at ${air65}. Quality of life, TRICARE and commitment terms should decide.`];
+    const sepAge = p.personal.age + m.sepYOS - m.yos, age20 = p.personal.age + Math.max(20, m.yos) - m.yos;
+    const capE = E1.summary.captainAge, capP = P1.summary.captainAge;
+    // seniority cost: one more year in uniform before leaving
+    const later = run({ ...early, id: 'q-later', sepYOS: m.sepYOS + 1, path: early.path === 'separate' && m.sepYOS + 1 >= 20 ? 'ad' : early.path });
+    const yearCost = valAt(E1, air65) - valAt(later, air65);
+    const pensionPV = (() => { const r = P1.rows.find(x => x.age === Math.ceil(age20)); return r ? dv(r.pensionPV, r.deflator) : 0; })();
+    const rows = act.rows.filter(r => r.age <= 90), ages = rows.map(r => r.age);
+    const metric = { wealth: r => r.wealth, portfolio: r => r.total, cash: r => r.gross - r.tax }[ui.qChart];
+    const ser = (s, name, color, dash) => ({ name, color, dash, values: s.rows.filter(r => r.age <= 90).map(r => dv(metric(r), r.deflator)) });
+    const kpi = (l, v, sub, cls = '') => `<div class="card kpic"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${sub}</div></div>`;
+    const ms = [
+      [sepAge, 'blue', `Age ${ageFmt(sepAge)} · leave active duty at ${m.sepYOS} YOS`, ui.guard ? 'Join the Guard/Reserve and start at the airline as a First Officer.' : 'Airline seniority number assigned; First Officer pay and company 401(k) contributions start.'],
+      [capE, 'amber', `Age ${capE ?? '—'} · Captain upgrade (early path)`, `Left seat after ${a.upgradeYears} years. Captain pay through age ${air65}.`],
+      [age20, 'violet', `Age ${ageFmt(age20)} · 20-year retirement`, `Immediate COLA pension of ${money(dv(pPen.monthlyAtStart, at(P1, Math.floor(age20)).deflator))}/mo + TRICARE. Airline seniority starts here on this path.`],
+      [ePen.eligible && ePen.type === 'reserve' ? ePen.startAge : null, 'green', `Age ${ePen.startAge} · reserve pension starts`, `${money(dv(ePen.monthlyAtStart, at(E1, ePen.startAge).deflator))}/mo from Guard/Reserve service.`],
+      [air65, 'red', `Age ${air65} · FAA Part 121 retirement`, 'Airline flying ends at 65.']
+    ].filter(x => x[0] != null).sort((x, y) => x[0] - y[0]);
+    return `<div class="quick">
+      <div class="kgrid">
+        ${kpi(`After-tax earnings to ${air65}`, money(earnTo(act, air65)), `<span class="${dEarn >= 0 ? 'pos' : 'neg'}">${dEarn >= 0 ? '+' : '−'}${money(Math.abs(dEarn))}</span> vs. ${ui.qPath === 'early' ? '20-year path' : 'leaving early'}`, 'pos')}
+        ${kpi('Lifetime pension + VA (to 90)', money(penLife(act)), act.pension.eligible ? `${money(act.pension.monthlyAtStart)}/mo pension from age ${ageFmt(act.pension.startAge)}` : 'No military pension on this path', 'blue')}
+        ${kpi(`Portfolio at ${air65}`, money(dv(at(act, air65).total, at(act, air65).deflator)), 'TSP, IRAs, brokerage, airline 401(k)', 'violet')}
+        ${kpi('Recommendation', rec[0], rec[2], rec[1] + ' rec')}
+      </div>
+      <div class="qgrid">
+        <div class="col">
+          <div class="card"><h3>1. You today</h3>
+            <div class="g2">${field('personal.age', 'Current age')}${field('military.yos', 'Years of service', { step: 0.5 })}</div>
+            <div class="seg"><button data-act="qPath" data-arg="early" class="${ui.qPath === 'early' ? 'on' : ''}">Leave early<small>at ${m.sepYOS} YOS (age ${ageFmt(sepAge)})</small></button><button data-act="qPath" data-arg="pension" class="${ui.qPath === 'pension' ? 'on' : ''}">Stay to 20<small>pension at age ${ageFmt(age20)}</small></button></div>
+            <label class="slider"><span>Leave active duty at <b>${m.sepYOS} YOS</b> (age ${ageFmt(sepAge)})</span><input type="range" min="${Math.ceil(m.yos * 2) / 2}" max="24" step="0.5" value="${m.sepYOS}" data-p="military.sepYOS" data-t="n"><span class="ticks"><i>${m.yos}</i><i>20 = pension</i><i>24</i></span></label>
+            <label class="row" style="margin-top:8px"><input type="checkbox" data-p="ui.guard" data-t="b" ${ui.guard ? 'checked' : ''}> Join the Guard/Reserve after leaving</label>
+            ${ui.guard ? `<div class="g2" style="margin-top:8px">${field('military.guardPointsPerYear', 'Points per year')}${field('military.guardEndYOS', 'Serve until total YOS')}</div>` : ''}
+          </div>
+          <div class="card"><h3>2. Savings & investments</h3>
+            <div class="g2">${field('military.tspTrad', 'TSP Traditional', { suffix: '$' })}${field('military.tspRoth', 'TSP Roth', { suffix: '$' })}</div>
+            <p class="dim" style="margin:-4px 0 10px">Other accounts: ${money(p.accounts.reduce((x, y) => x + (+y.balance || 0), 0))} <a href="#profile" data-act="go" data-arg="profile">edit</a></p>
+            ${tspButton()}
+            <div class="g2">${field('assumptions.customReturn', 'Expected return', { suffix: '%/yr' })}${field('assumptions.inflation', 'Inflation', { suffix: '%/yr' })}</div>
+            <div class="g3">${field('military.tspPct', 'TSP contribution', { suffix: '% of base' })}${field('airline.employeePct', 'Airline 401(k)', { suffix: '% of pay' })}${field('airline.savePct', 'Extra saved', { suffix: '% airline pay' })}</div>
+          </div>
+          <div class="card"><h3>3. Military pay & retirement</h3>
+            <div class="g2">${field('military.retirementSystem', 'Retirement plan', { options: [['BRS', 'BRS (2.0%/yr + match)'], ['HIGH3', 'High-3 (2.5%/yr)']] })}${field('military.basePay', 'Monthly base pay', { suffix: '$' })}
+            ${field('military.specialPayMonthly', 'Flight pay (ACIP)', { suffix: '$/mo' })}${field('military.allowancesMonthly', 'BAH + BAS', { suffix: '$/mo, tax-free' })}
+            ${field('military.bonusAnnual', 'Aviation bonus', { suffix: '$/yr' })}${field('military.bonusYears', 'Bonus years left')}
+            ${field('military.vaMonthly', 'VA disability', { suffix: '$/mo, tax-free' })}${field('military.vaRating', 'VA rating', { options: [[0, 'None'], [10, '10%'], [20, '20%'], [30, '30%'], [40, '40%'], [50, '50%'], [60, '60%'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%']] })}</div>
+          </div>
+          <div class="card"><h3>4. Airline</h3>
+            <div class="g2">${field('airline.primary', 'Airline', { options: S.db.map(x => [x.id, x.name]) })}${field('airline.aircraft', 'Aircraft', { options: AirlineDB.AIRCRAFT })}
+            <label class="f"><span>Credit hours per month</span><input type="number" step="1" data-p="airline.creditHoursMonthly" data-t="n" value="${Math.round(a.creditHours / 12)}"></label>${field('airline.upgradeYears', 'Years to Captain')}
+            ${field('airline.profitScenario', 'Profit sharing', { options: [['conservative', 'None (conservative)'], ['historical', 'Historical average'], ['optimistic', 'Optimistic']] })}${field('airline.perDiemAnnual', 'Per diem', { suffix: '$/yr' })}</div>
+            <p class="dim">Company 401(k): ${(() => { const al = S.db.find(x => x.id === a.primary); const pct = E.airlinePct(al.retirement.nonElective, new Date().getFullYear()); return pct ? `${pct}% of pay${al.retirement.cashBalancePct ? ` + ${al.retirement.cashBalancePct}% cash balance` : ''}` : '<span class="amber">not verified, enter it in the airline database</span>'; })()} · <a href="#airlines" data-act="go" data-arg="airlines">rates & sources</a></p>
+          </div>
+        </div>
+        <div class="col">
+          <div class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Career wealth trajectory</h3><span class="muted">Leave at ${m.sepYOS} YOS vs. stay to 20, both then flying for ${esc(airlineName(a.primary))} · ${dollarsLabel()}</span></div>
+            <span class="pill">${[['wealth', 'Total wealth'], ['portfolio', 'Invested portfolio'], ['cash', 'Annual cash']].map(([k, l]) => `<button data-act="qChart" data-arg="${k}" class="${ui.qChart === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+            ${chartBox({ x: ages, series: [ser(E1, early.name, C.blue), ser(P1, pension.name, C.green)], yFmt: yM, tipX: x => `Age ${x}`, markers: [{ x: air65, label: 'FAA 65' }] }, 300)}
+            <p class="dim" style="margin:6px 0 0">${{ wealth: 'Total wealth = invested portfolio + present value of remaining pension. Gross pay is not wealth until it is saved.', portfolio: 'All investment accounts, after withdrawals in retirement.', cash: 'Pay, pension, VA and Social Security after estimated taxes, each year.' }[ui.qChart]}</p>
+            <div class="strip">${[['Leave active duty', `age ${ageFmt(sepAge)}`], ['Captain upgrade', capE ? `age ${capE}` : '—'], ['Years as Captain', capE ? `${Math.max(0, air65 - capE)} (vs ${capP ? Math.max(0, air65 - capP) : 0})` : '—'], ['FAA retirement', `age ${air65}`]].map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join('')}</div>
+          </div>
+          <div class="card"><h3>Key milestones</h3><div class="ms">${ms.map(([, c, t, d]) => `<div><i style="background:${C[c]}"></i><b>${t}</b><p>${d}</p></div>`).join('')}</div></div>
+          <div class="g2">
+            <div class="card"><h3 class="blue">Cost of one more year in uniform</h3><p class="muted">Leaving at ${m.sepYOS + 1} instead of ${m.sepYOS} YOS pushes airline seniority back a year, which means one fewer year at top Captain pay before 65.</p><div class="big ${yearCost >= 0 ? 'neg' : 'pos'}">${yearCost >= 0 ? '−' : '+'}${money(Math.abs(yearCost))}</div><small class="dim">change in wealth at ${air65}</small></div>
+            <div class="card"><h3 class="pos">Value of the 20-year pension</h3><p class="muted">An immediate, inflation-adjusted pension starting at ${ageFmt(age20)}, plus TRICARE (not valued here).</p><div class="big pos">${money(pensionPV)}</div><small class="dim">present value of payments to 90 at ${run(pension).scenario.returnPct}%</small></div>
+          </div>
+        </div>
+      </div>
+      <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Year-by-year: ${esc((ui.qPath === 'early' ? early : pension).name)}</h3><button class="btn sm" data-act="qCsv">Export CSV</button></div>
+        <div class="tbl-scroll" style="margin-top:8px"><table class="ledger"><thead><tr>${Q_COLS.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>
+        ${act.rows.filter(r => r.age <= Math.max(air65, p.personal.retireAge) + 5).map(r => `<tr>${Q_COLS.map(([, f, raw], i) => `<td${i === 1 ? ' class="l"' : ''}>${raw ? esc(f(r)) : (f(r) ? money(dv(f(r), r.deflator)) : '<span class="dim">—</span>')}</td>`).join('')}</tr>`).join('')}
+        </tbody></table></div></div>
+      <p class="dim">Estimates, not guarantees. Detailed airline-by-airline comparison, income, what-if and Monte Carlo are under Advanced.</p>
+    </div>`;
+  }
+  const Q_COLS = [['Age', r => r.age, 1], ['Status', r => r.phase.join(' + ') + (r.seat ? (r.seat === 'Captain' ? ' Captain' : ' FO') : ''), 1], ['Mil. base pay', r => r.milBase], ['Flight pay, bonus', r => r.milPay - r.milBase + r.bonus + r.cp],
+    ['BAH + BAS', r => r.milAllow], ['Airline pay', r => r.airPay + r.perDiem], ['Profit sharing', r => r.profitSharing + r.psToRetire], ['Pension + VA', r => r.pension + r.va], ['Taxes', r => r.tax], ['Withdrawals', r => r.withdrawal],
+    ['Your savings', r => r.empContrib + r.personalContrib], ['Employer / gov.', r => r.employerContrib + r.govContrib + r.psToRetire], ['Portfolio', r => r.total]];
+
   const LEDGER_COLS = [['Age', r => r.age, 1], ['Year', r => r.year, 1], ['Status', r => r.phase.join(' + ') + (r.seat ? ' ' + (r.seat === 'Captain' ? 'CA' : 'FO') : ''), 1],
     ['Mil. base pay', r => r.milBase], ['Flight pay, bonus, CP', r => r.milPay - r.milBase + r.cp + r.bonus], ['BAH + BAS (tax-free)', r => r.milAllow], ['Guard/Reserve pay', r => r.guardPay], ['Airline pay', r => r.airPay], ['Profit sharing', r => r.profitSharing + r.psToRetire], ['Per diem', r => r.perDiem],
     ['Pension', r => r.pension], ['VA', r => r.va], ['Social Security', r => r.ss], ['Taxes (incl. FICA)', r => r.tax],
@@ -716,7 +822,7 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
       ${s.rows.map(r => `<tr class="${r.age === s.summary.retireAge ? 'cell-sel' : ''}">${LEDGER_COLS.map(([, f, raw]) => `<td${raw === 1 && f === LEDGER_COLS[2][1] ? ' class="l"' : ''}>${raw ? esc(f(r)) : (f(r) ? money(dv(f(r), r.deflator)) : '<span class="dim">—</span>')}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div>`;
   }
-  const VIEW_FN = { ledger, dashboard, military, airlines, compare, scenarios, income, analysis, profile: profileView, data };
+  const VIEW_FN = { simple, ledger, dashboard, military, airlines, compare, scenarios, income, analysis, profile: profileView, data };
 
   // ---------- actions ----------
   function download(name, text, type = 'application/json') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
@@ -759,6 +865,12 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
       } catch (e) { alert('Update failed: ' + e.message + '\nYour local data is unchanged.'); }
     },
     cmpMode: v => { S.profile.compare.mode = v; save(); render(); },
+    qPath: v => { S.profile.ui.qPath = v; save(); render(); },
+    qChart: v => { S.profile.ui.qChart = v; save(); render(); },
+    qCsv: () => {
+      const { early, pension } = simplePaths(), s = run(S.profile.ui.qPath === 'pension' ? pension : early), q = v => `"${String(v).replace(/"/g, '""')}"`;
+      download('year-by-year.csv', [Q_COLS.map(c => q(c[0])).join(','), ...s.rows.map(r => Q_COLS.map(([, f, raw]) => q(raw ? f(r) : Math.round(dv(f(r), r.deflator)))).join(','))].join('\n'), 'text/csv');
+    },
     ledgerCsv: () => {
       const s = run(scById(activeId())), q = v => `"${String(v).replace(/"/g, '""')}"`;
       const lines = [LEDGER_COLS.map(c => q(c[0])).join(','), ...s.rows.map(r => LEDGER_COLS.map(([, f, raw]) => q(raw ? f(r) : Math.round(dv(f(r), r.deflator)))).join(','))];
@@ -795,7 +907,7 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
       }
       S.tsp = null; save(); render(); toast(`${n} TSP value${n === 1 ? '' : 's'} saved`);
     },
-    wizDone: () => { S.profile.onboarded = true; S.profile.createdAt ??= new Date().toISOString(); S.wizOpen = false; S.profile.compare = null; save(); render(); toast('Profile saved on this device'); }
+    wizDone: () => { S.profile.onboarded = true; S.profile.createdAt ??= new Date().toISOString(); S.wizOpen = false; S.profile.compare = null; S.view = 'simple'; save(); render(); toast('Profile saved on this device'); }
   };
 
   // ---------- boot ----------

@@ -1,5 +1,7 @@
 # Flight Plan to Retirement: military-to-airline retirement planner
 
+Open the app and start on **Quick compare**: one page that compares leaving early with staying to 20. The detailed tools are under Advanced.
+
 Live: https://drewskiiiiiii.github.io/airlinecalc/ (GitHub Pages). Or download `index.html` and open it in Chrome, Edge, Safari or Firefox. It works offline, needs no account, and saves to IndexedDB on your device.
 
 ## Layout
