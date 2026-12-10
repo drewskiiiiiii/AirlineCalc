@@ -705,7 +705,7 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
       <details><summary>Limitations</summary><p class="muted">This is a planning estimate, not financial, tax or legal advice. Airline contracts change; verify each airline's figures against the current collective bargaining agreement and plan documents. Military pay, pension formulas and Social Security can change by law.</p></details>`;
   }
   const LEDGER_COLS = [['Age', r => r.age, 1], ['Year', r => r.year, 1], ['Status', r => r.phase.join(' + ') + (r.seat ? ' ' + (r.seat === 'Captain' ? 'CA' : 'FO') : ''), 1],
-    ['Military pay', r => r.milPay + r.milAllow + r.cp + r.bonus + r.guardPay], ['Airline pay', r => r.airPay], ['Profit sharing', r => r.profitSharing + r.psToRetire], ['Per diem', r => r.perDiem],
+    ['Mil. base pay', r => r.milBase], ['Flight pay, bonus, CP', r => r.milPay - r.milBase + r.cp + r.bonus], ['BAH + BAS (tax-free)', r => r.milAllow], ['Guard/Reserve pay', r => r.guardPay], ['Airline pay', r => r.airPay], ['Profit sharing', r => r.profitSharing + r.psToRetire], ['Per diem', r => r.perDiem],
     ['Pension', r => r.pension], ['VA', r => r.va], ['Social Security', r => r.ss], ['Taxes (incl. FICA)', r => r.tax],
     ['Your contributions', r => r.empContrib + r.personalContrib], ['Employer / gov.', r => r.employerContrib + r.govContrib + r.psToRetire], ['Investment growth', r => r.growth],
     ['Withdrawals', r => r.withdrawal], ['Portfolio (end of yr)', r => r.total], ['Cum. after-tax income', r => r.cumNet]];
