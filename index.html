@@ -1802,7 +1802,7 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
     const pensionPV = (() => { const r = P1.rows.find(x => x.age === Math.ceil(age20)); return r ? dv(r.pensionPV, r.deflator) : 0; })();
     const rows = act.rows.filter(r => r.age <= 90), ages = rows.map(r => r.age);
     const metric = { wealth: r => r.wealth, portfolio: r => r.total, cash: r => r.gross - r.tax }[ui.qChart];
-    const ser = (s, name, color, dash) => ({ name, color, dash, values: s.rows.filter(r => r.age <= 90).map(r => dv(metric(r), r.deflator)) });
+    const ser = (s, name, color, on) => ({ name: name + (on ? ' (selected)' : ''), color, dash: on ? null : '5 4', width: on ? 3 : 1.25, values: s.rows.filter(r => r.age <= 90).map(r => dv(metric(r), r.deflator)) });
     const kpi = (l, v, sub, cls = '') => `<div class="card kpic"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${sub}</div></div>`;
     const ms = [
       [sepAge, 'blue', `Age ${ageFmt(sepAge)} · leave active duty at ${m.sepYOS} YOS`, ui.guard ? 'Join the Guard/Reserve and start at the airline as a First Officer.' : 'Airline seniority number assigned; First Officer pay and company 401(k) contributions start.'],
@@ -1813,9 +1813,9 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
     ].filter(x => x[0] != null).sort((x, y) => x[0] - y[0]);
     return `<div class="quick">
       <div class="kgrid">
-        ${kpi(`After-tax earnings to ${air65}`, money(earnTo(act, air65)), `<span class="${dEarn >= 0 ? 'pos' : 'neg'}">${dEarn >= 0 ? '+' : '−'}${money(Math.abs(dEarn))}</span> vs. ${ui.qPath === 'early' ? '20-year path' : 'leaving early'}`, 'pos')}
-        ${kpi('Lifetime pension + VA (to 90)', money(penLife(act)), act.pension.eligible ? `${money(act.pension.monthlyAtStart)}/mo pension from age ${ageFmt(act.pension.startAge)}` : 'No military pension on this path', 'blue')}
-        ${kpi(`Portfolio at ${air65}`, money(dv(at(act, air65).total, at(act, air65).deflator)), 'TSP, IRAs, brokerage, airline 401(k)', 'violet')}
+        ${kpi(`After-tax earnings to ${air65} · ${ui.qPath === 'early' ? 'leave early' : 'stay to 20'}`, money(earnTo(act, air65)), `<span class="${dEarn >= 0 ? 'pos' : 'neg'}">${dEarn >= 0 ? '+' : '−'}${money(Math.abs(dEarn))}</span> vs. ${ui.qPath === 'early' ? '20-year path' : 'leaving early'}`, 'pos')}
+        ${kpi(`Lifetime pension + VA (to 90) · ${ui.qPath === 'early' ? 'leave early' : 'stay to 20'}`, money(penLife(act)), act.pension.eligible ? `${money(act.pension.monthlyAtStart)}/mo pension from age ${ageFmt(act.pension.startAge)}` : 'No military pension on this path', 'blue')}
+        ${kpi(`Portfolio at ${air65} · ${ui.qPath === 'early' ? 'leave early' : 'stay to 20'}`, money(dv(at(act, air65).total, at(act, air65).deflator)), 'TSP, IRAs, brokerage, airline 401(k)', 'violet')}
         ${kpi('Recommendation', rec[0], rec[2], rec[1] + ' rec')}
       </div>
       <div class="qgrid">
@@ -1823,7 +1823,9 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
           <div class="card"><h3>1. You today</h3>
             <div class="g2">${field('personal.age', 'Current age')}${field('military.yos', 'Years of service', { step: 0.5 })}</div>
             <div class="seg"><button data-act="qPath" data-arg="early" class="${ui.qPath === 'early' ? 'on' : ''}">Leave early<small>at ${m.sepYOS} YOS (age ${ageFmt(sepAge)})</small></button><button data-act="qPath" data-arg="pension" class="${ui.qPath === 'pension' ? 'on' : ''}">Stay to 20<small>pension at age ${ageFmt(age20)}</small></button></div>
-            <label class="slider"><span>Leave active duty at <b>${m.sepYOS} YOS</b> (age ${ageFmt(sepAge)})</span><input type="range" min="${Math.ceil(m.yos * 2) / 2}" max="24" step="0.5" value="${m.sepYOS}" data-p="military.sepYOS" data-t="n"><span class="ticks"><i>${m.yos}</i><i>20 = pension</i><i>24</i></span></label>
+            ${m.sepYOS >= 20 || m.yos >= 20 ? `<div class="note warn">Your exit is set to ${m.sepYOS} YOS, so "Leave early" also earns a pension. Move the slider below 20 to see the difference.</div>` : ''}
+            ${ui.qPath === 'pension' ? `<div class="slider"><span>Retire from active duty at <b>${Math.max(20, m.yos)} YOS</b> (age ${ageFmt(age20)}) with an immediate pension, then join the airline.</span></div>` : ''}
+            <label class="slider" ${ui.qPath === 'pension' ? 'hidden' : ''}><span>Leave active duty at <b>${m.sepYOS} YOS</b> (age ${ageFmt(sepAge)})</span><input type="range" min="${Math.ceil(m.yos * 2) / 2}" max="24" step="0.5" value="${m.sepYOS}" data-p="military.sepYOS" data-t="n"><span class="ticks"><i>${m.yos}</i><i>20 = pension</i><i>24</i></span></label>
             <label class="row" style="margin-top:8px"><input type="checkbox" data-p="ui.guard" data-t="b" ${ui.guard ? 'checked' : ''}> Join the Guard/Reserve after leaving</label>
             ${ui.guard ? `<div class="g2" style="margin-top:8px">${field('military.guardPointsPerYear', 'Points per year')}${field('military.guardEndYOS', 'Serve until total YOS')}</div>` : ''}
           </div>
@@ -1850,7 +1852,7 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
         <div class="col">
           <div class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Career wealth trajectory</h3><span class="muted">Leave at ${m.sepYOS} YOS vs. stay to 20, both then flying for ${esc(airlineName(a.primary))} · ${dollarsLabel()}</span></div>
             <span class="pill">${[['wealth', 'Total wealth'], ['portfolio', 'Invested portfolio'], ['cash', 'Annual cash']].map(([k, l]) => `<button data-act="qChart" data-arg="${k}" class="${ui.qChart === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
-            ${chartBox({ x: ages, series: [ser(E1, early.name, C.blue), ser(P1, pension.name, C.green)], yFmt: yM, tipX: x => `Age ${x}`, markers: [{ x: air65, label: 'FAA 65' }] }, 300)}
+            ${chartBox({ x: ages, series: [ser(E1, early.name, C.blue, ui.qPath === 'early'), ser(P1, pension.name, C.green, ui.qPath !== 'early')], yFmt: yM, tipX: x => `Age ${x}`, markers: [{ x: air65, label: 'FAA 65' }] }, 300)}
             <p class="dim" style="margin:6px 0 0">${{ wealth: 'Total wealth = invested portfolio + present value of remaining pension. Gross pay is not wealth until it is saved.', portfolio: 'All investment accounts, after withdrawals in retirement.', cash: 'Pay, pension, VA and Social Security after estimated taxes, each year.' }[ui.qChart]}</p>
             <div class="strip">${[['Leave active duty', `age ${ageFmt(sepAge)}`], ['Captain upgrade', capE ? `age ${capE}` : '—'], ['Years as Captain', capE ? `${Math.max(0, air65 - capE)} (vs ${capP ? Math.max(0, air65 - capP) : 0})` : '—'], ['FAA retirement', `age ${air65}`]].map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join('')}</div>
           </div>
