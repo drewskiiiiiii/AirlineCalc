@@ -90,7 +90,7 @@
     document.body.innerHTML = `<div class="app"><nav class="side"><div class="brand"><b>Flight Plan to Retirement</b><span>Military → airline planner</span></div>
       ${VIEWS.map(([id, l]) => id === 'grp' ? `<div class="grp">${l}</div>` : `<a href="#${id}" data-act="go" data-arg="${id}" id="nav-${id}">${l}</a>`).join('')}
       <div class="grp">Offline · saved on this device</div></nav>
-      <main><div class="top" id="top"></div><div class="view" id="view"></div></main></div><div id="wiz"></div>`;
+      <main><div class="top" id="top"></div><div class="view" id="view"></div></main></div><div id="wiz"></div><div id="modal"></div>`;
   }
   function topbar() {
     const a = S.profile.assumptions;
@@ -110,7 +110,7 @@
     $('#view').innerHTML = (VIEW_FN[S.view] || VIEW_FN.dashboard)();
     S.afterRender.forEach(f => f());
     window.scrollTo(0, y);
-    renderWizard();
+    renderWizard(); renderTspModal();
   }
   const after = f => S.afterRender.push(f);
   function chartBox(opts, h = 260) {
@@ -224,7 +224,7 @@
       <p class="dim">*Tax on the pension alone (federal brackets + state rate). While flying for an airline the pension is taxed at your higher marginal rate; the full projections account for that.</p>
       <h2>BRS vs. High-3 <small>High-3 applies only if you entered before 2018 and did not opt into BRS</small></h2>
       <table><thead><tr><th>Path</th><th>BRS pension/mo</th><th>High-3 pension/mo</th><th>BRS TSP at sep.</th><th>High-3 TSP at sep.</th><th>BRS wealth at retire</th><th>High-3 wealth at retire</th></tr></thead><tbody>${cmp}</tbody></table>
-      <h2>Military inputs</h2>
+      <h2>Military inputs</h2>${tspButton()}
       <div class="fields">
         ${field('military.retirementSystem', 'Retirement system', { options: [['BRS', 'Blended Retirement System (2.0%)'], ['HIGH3', 'High-3 / Legacy (2.5%)'], ['FINAL', 'Final Pay (2.5%)'], ['CUSTOM', 'Other / custom estimate']] })}
         ${field('military.yos', 'Current years of service', { step: 0.5 })}
@@ -236,7 +236,7 @@
         ${field('military.allowancesMonthly', 'BAH + BAS (non-taxable)', { suffix: '$/mo' })}
         ${field('military.tspPct', 'TSP contribution', { suffix: '% of base' })}
         ${field('military.tspRothShare', 'Share to Roth TSP', { suffix: '%' })}
-        ${field('military.guardPointsPerYear', 'Guard/Reserve points per year', { help: '50 minimum for a good year; drill + AT ≈ 75; part-time flyers often 100+' })}
+        ${field('military.guardPointsPerYear', 'Guard/Reserve points per year', { help: '50 minimum for a good year. Typical: 15 membership + 48 drill + 15 AT = 78. Inactive-duty points max 130/yr; AT/active days add 1 each.' })}
         ${field('military.guardEndYOS', 'Guard/Reserve until total YOS')}
         ${field('military.customPensionMonthly', 'Custom pension estimate', { suffix: "$/mo, today's $" })}
         ${field('military.customPensionStartAge', 'Custom pension start age')}
@@ -603,7 +603,7 @@
       ${field('personal.ssClaimAge', 'Social Security claim age', { options: [62, 63, 64, 65, 66, 67, 68, 69, 70] })}
       ${field('personal.ssBenefitMonthly', 'Social Security at 67', { suffix: "$/mo, today's $" })}
       ${field('personal.spending', 'Desired retirement spending', { suffix: "$/yr, today's $" })}</div>`;
-    if (show(1)) h += `<h2>B. Military career</h2><div class="fields">
+    if (show(1)) h += `<h2>B. Military career</h2>${tspButton()}<div class="fields">
       ${field('military.branch', 'Branch', { options: ['Air Force', 'Navy', 'Marine Corps', 'Army', 'Coast Guard', 'Space Force', 'Air National Guard', 'Air Force Reserve'] })}
       ${field('military.grade', 'Current pay grade', { options: ['O-1', 'O-2', 'O-3', 'O-4', 'O-5', 'O-6', 'W-2', 'W-3', 'W-4', 'W-5', 'Other'] })}
       ${field('military.projectedGrade', 'Projected grade at retirement', { options: ['O-3', 'O-4', 'O-5', 'O-6', 'W-4', 'W-5', 'Other'] })}
@@ -626,6 +626,37 @@
       <p class="dim">Airline entry age = ${ageFmt(S.profile.personal.age + S.profile.military.sepYOS - S.profile.military.yos + (+S.profile.airline.entryDelay || 0))} · expected airline service ≈ ${Math.max(0, Math.min(S.profile.airline.retireAge, S.profile.personal.retireAge) - (S.profile.personal.age + S.profile.military.sepYOS - S.profile.military.yos)).toFixed(1)} years · position at entry: First Officer.</p>`;
     return h;
   }
+  const tspButton = () => `<div class="row noprint" style="margin:4px 0 10px"><label class="btn">Import TSP statement (PDF)<input type="file" accept=".pdf,application/pdf,.txt,text/plain" hidden data-tsp-file="1"></label><button class="btn" data-act="tspPaste">Paste statement text</button><span class="dim">Read on this device only. You review every value before it is saved.</span></div>`;
+  const TSP_FIELDS = [['tspTrad', 'Traditional TSP balance', 'military.tspTrad', money], ['tspRoth', 'Roth TSP balance', 'military.tspRoth', money], ['allocation', 'Investment allocation', 'military.tspAllocation', v => v],
+    ['tspPct', 'Contribution (% of basic pay)', 'military.tspPct', v => v + '%'], ['tspRothShare', 'Share of contribution to Roth', 'military.tspRothShare', v => v + '%']];
+  async function tspRead(file) {
+    try {
+      const text = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? await TspImport.pdfToText(await file.arrayBuffer()) : await file.text();
+      tspShow(text, file.name);
+    } catch (e) { S.tsp = { error: 'Could not read that file: ' + e.message + '. Try "Paste statement text" instead.' }; render(); }
+  }
+  function tspShow(text, name) {
+    const r = TspImport.parseTspStatement(text);
+    S.tsp = { name, r, found: TSP_FIELDS.filter(f => r[f[0]] != null) };
+    render();
+  }
+  function renderTspModal() {
+    const el = $('#modal'); if (!el) return;
+    const t = S.tsp; if (!t) { el.innerHTML = ''; return; }
+    let body;
+    if (t.paste) body = `<p class="muted">Copy the text of your statement (or your tsp.gov account summary) and paste it here.</p><textarea id="tspText" rows="12" style="width:100%"></textarea><div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn" data-act="tspClose">Cancel</button><button class="btn pri" data-act="tspParse">Read text</button></div>`;
+    else if (t.error) body = `<p class="neg">${esc(t.error)}</p><div class="row" style="justify-content:flex-end"><button class="btn" data-act="tspClose">Close</button></div>`;
+    else if (!t.found.length) body = `<p class="amber">No TSP balances were recognized in ${esc(t.name || 'that text')}. Nothing was changed.</p><p class="muted">If it is a scanned image, the text can't be read. Try copying the numbers from tsp.gov with "Paste statement text".</p><div class="row" style="justify-content:flex-end"><button class="btn" data-act="tspClose">Close</button></div>`;
+    else body = `<p class="muted">Found in ${esc(t.name || 'pasted text')}${t.r.asOf ? ` · statement through ${esc(t.r.asOf)}` : ''}. Untick anything you don't want, edit any value, then save.</p>
+      ${t.r.notes.map(n => `<div class="note warn">${esc(n)}</div>`).join('')}
+      <table><thead><tr><th></th><th>Field</th><th>Current</th><th>From statement</th></tr></thead><tbody>
+      ${t.found.map(([k, l, path, f]) => `<tr><td><input type="checkbox" data-tspon="${k}" checked></td><td class="l">${l}</td><td class="muted">${esc(f(getP(S.profile, path)))}</td><td><input data-tspv="${k}" type="${k === 'allocation' ? 'text' : 'number'}" step="any" value="${esc(t.r[k])}" style="width:${k === 'allocation' ? 280 : 140}px"></td></tr>`).join('')}
+      </tbody></table>${t.r.total != null ? `<p class="dim">Total account balance on statement: ${money(t.r.total, 1)}</p>` : ''}
+      <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn" data-act="tspClose">Cancel</button><button class="btn pri" data-act="tspApply">Save to my profile</button></div>`;
+    el.innerHTML = `<div class="wiz"><div class="box"><b style="font-size:16px">Import TSP statement</b><div style="margin-top:14px">${body}</div></div></div>`;
+  }
+  document.addEventListener('change', e => { if (e.target.dataset.tspFile && e.target.files[0]) { tspRead(e.target.files[0]); e.target.value = ''; } });
+
   function renderWizard() {
     const w = $('#wiz'); if (!w) return;
     if (S.profile.onboarded && !S.wizOpen) { w.innerHTML = ''; return; }
@@ -647,10 +678,10 @@
       ${(S.profile.snapshots || []).map((x, k) => `<tr><td>${esc(x.at.slice(0, 16).replace('T', ' '))}</td><td class="l">${esc(x.name)}</td><td>${money(x.port)}</td><td>${money(x.wealth)}</td><td>${money(x.inc)}</td><td>${x.score}</td><td><button class="btn sm dng" data-act="delSnap" data-arg="${k}">Delete</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No snapshots yet.</td></tr>'}</tbody></table>
       <h2>Reset</h2><div class="row"><button class="btn dng" data-act="resetAssumptions">Reset assumptions to defaults</button><button class="btn dng" data-act="resetAll">Erase profile and start over</button><button class="btn dng" data-act="restoreDb">Restore airline database defaults</button></div>
       <h2>Methodology</h2>
-      <details open><summary>Calculation modules</summary><div class="muted"><p><b>Military retirement</b>: BRS = 2.0% × years × High-3; High-3 = 2.5% × years × High-3 (average of the final 36 months of base pay); Final Pay = 2.5% × years × final base pay. Active-duty retired pay requires 20 years and starts at retirement. Reserve/Guard: retirement points ÷ 360 = equivalent years (active-duty years count 360 points), requires 20 good years, starts at age 60 minus any early-retirement credit. Reserve High-3 uses pay at your final grade/YOS updated by pay-table raises until pay starts. BRS TSP: 1% automatic + 100% match on the first 3% + 50% on the next 2% (match from 2 to 26 YOS). Continuation Pay: multiple × monthly base, paid at the chosen YOS if you serve the commitment.</p>
+      <details open><summary>Calculation modules</summary><div class="muted"><p><b>Military retirement</b>: BRS = 2.0% × years × High-3; High-3 = 2.5% × years × High-3 (average of the final 36 months of base pay); Final Pay = 2.5% × years × final base pay. Active-duty retired pay requires 20 years and starts at retirement. Reserve/Guard: retirement points ÷ 360 = equivalent years (1 point per active-duty day, so 365 per active year; inactive-duty points are capped at 130/yr by law; the 15 annual membership points are unpaid), requires 20 good years, starts at age 60 minus any early-retirement credit. Reserve High-3 uses pay at your final grade/YOS updated by pay-table raises until pay starts. BRS TSP: 1% automatic + 100% match on the first 3% + 50% on the next 2% (match from 2 to 26 YOS). Continuation Pay: multiple × monthly base, paid at the chosen YOS if you serve the commitment.</p>
       <p><b>Airline pay</b>: hourly rate (by seat, aircraft and longevity year) × annual credit hours, with first-year credit reduced for training. Pay scales grow by the CBA raise after 2026. Seniority starts at airline entry; captain seat begins after the upgrade years.</p>
       <p><b>Airline retirement</b>: employer contributions = non-elective % + match + additional % (+ profit sharing deposited to the plan) on eligible pay capped at 401(a)(17). Employee deferrals are capped by 402(g) (+ catch-up at 50+, enhanced 60-63), shared with any TSP deferrals in the same year. Employee base deferral + employer money is capped by 415(c); the excess goes to the airline's cash balance plan or is paid as taxable cash. Each dollar is counted once. Cash balance plan contributions are separate. Profit sharing is computed separately and is zero in the conservative case.</p>
-      <p><b>Growth</b>: annual compounding; contributions earn half a year of return in the year made. Taxable brokerage gains are taxed at the LTCG rate when withdrawn; Roth withdrawals are tax-free; traditional withdrawals and pensions are ordinary income; Social Security uses provisional-income rules.</p>
+      <p><b>Growth</b>: annual compounding; contributions earn half a year of return in the year made. Taxable brokerage gains are taxed at the LTCG rate when withdrawn; Roth withdrawals are tax-free; traditional withdrawals and pensions are ordinary income; Social Security uses provisional-income rules. Working years also pay FICA (6.2% up to the Social Security wage base, $184,500 in 2026, + 1.45% Medicare + 0.9% above $250K joint / $200K single). Under SECURE 2.0, 401(k) catch-ups go to Roth once the prior year's airline wages exceed $150,000.</p>
       <p><b>Retirement income</b>: withdrawals start at the full retirement age using the selected strategy, taken proportionally from all accounts. Pension value = present value of payments through age 90 at the scenario return. Today's dollars divide by cumulative inflation.</p></div></details>
       <details><summary>2026 IRS limits used (indexed forward by the limit-indexing assumption)</summary><table style="max-width:520px"><tbody>
         <tr><td>Elective deferral 402(g)</td><td>${money(lim.deferral, 1)}</td></tr><tr><td>Catch-up age 50+</td><td>${money(lim.catchup50, 1)}</td></tr><tr><td>Catch-up age 60-63 (SECURE 2.0)</td><td>${money(lim.catchup6063, 1)}</td></tr>
@@ -720,6 +751,18 @@
     closeWiz: () => { S.wizOpen = false; render(); },
     wizBack: () => { S.wizStep = Math.max(0, S.wizStep - 1); render(); },
     wizNext: () => { S.wizStep++; render(); $('.wiz').scrollTo(0, 0); },
+    tspPaste: () => { S.tsp = { paste: true }; render(); },
+    tspParse: () => tspShow($('#tspText').value, ''),
+    tspClose: () => { S.tsp = null; render(); },
+    tspApply: () => {
+      let n = 0;
+      for (const [k, , path] of S.tsp.found) {
+        if (!document.querySelector(`[data-tspon="${k}"]`).checked) continue;
+        const v = document.querySelector(`[data-tspv="${k}"]`).value;
+        setP(S.profile, path, k === 'allocation' ? v : +v); n++;
+      }
+      S.tsp = null; save(); render(); toast(`${n} TSP value${n === 1 ? '' : 's'} saved`);
+    },
     wizDone: () => { S.profile.onboarded = true; S.profile.createdAt ??= new Date().toISOString(); S.wizOpen = false; S.profile.compare = null; save(); render(); toast('Profile saved on this device'); }
   };
 

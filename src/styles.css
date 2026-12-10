@@ -20,7 +20,7 @@ h3{font-size:13px;font-weight:600;margin:18px 0 8px}
 .muted{color:var(--muted)}.dim{color:var(--dim)}.pos{color:var(--green)}.neg{color:var(--red)}.blue{color:var(--blue2)}.amber{color:var(--amber)}
 .kpis{display:grid;grid-template-columns:repeat(6,1fr);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .kpi{padding:14px 16px;border-right:1px solid var(--line)}.kpi:last-child{border-right:0}
-.kpi .l{color:var(--muted);font-size:11.5px}.kpi .v{font-size:22px;font-weight:500;margin-top:4px;letter-spacing:-.01em}.kpi .s{color:var(--dim);font-size:11.5px;margin-top:2px}
+.kpi{display:flex;flex-direction:column}.kpi .l{color:var(--muted);font-size:11.5px;min-height:2.8em}.kpi .v{font-size:22px;font-weight:500;margin-top:4px;letter-spacing:-.01em}.kpi .s{color:var(--dim);font-size:11.5px;margin-top:2px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 32px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:0 28px}
 .panel{border-top:1px solid var(--line);padding-top:12px;margin-top:20px}
 .chart{position:relative;margin-top:6px}.chart svg{display:block;overflow:visible}
@@ -34,9 +34,12 @@ th{color:var(--muted);font-weight:500;font-size:12px}th:first-child,td:first-chi
 tbody tr:hover{background:var(--panel)}td.l{text-align:left}tr.sub td{color:var(--muted);font-size:12px}tr.hd td{color:var(--dim);font-size:11px;padding-top:14px}
 .tbl-scroll{overflow-x:auto}
 input,select,textarea{background:var(--panel);border:1px solid var(--line2);border-radius:2px;padding:6px 8px;outline:none;min-width:0}
+input:not([type=checkbox]):not([type=file]),select{height:34px}
 input:focus,select:focus,textarea:focus{border-color:var(--blue)}input[type=number]{text-align:right}input[type=checkbox]{accent-color:var(--blue)}
-.f{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}.f>span{color:var(--muted);font-size:12px}.f small{color:var(--dim);font-size:11px}
-.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:0 18px}
+/* every field: 2-line label slot, 34px control, help below, so controls line up across a row */
+.f{display:grid;grid-template-rows:2.9em 34px auto;gap:4px;margin-bottom:12px;align-content:start}.f>span{color:var(--muted);font-size:12px;line-height:1.35;display:flex;align-items:flex-end;overflow:hidden}.f>label.row{height:34px}.f small{color:var(--dim);font-size:11px}
+.f>textarea{grid-row:2/span 2;height:auto}.row>.f{width:220px}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:0 18px;align-items:start}
 .btn{background:transparent;border:1px solid var(--line2);padding:6px 12px;border-radius:2px;cursor:pointer;color:var(--text)}
 .btn:hover{border-color:var(--muted)}.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}.btn.pri:hover{background:#4a7be0}
 .btn.sm{padding:3px 8px;font-size:12px}.btn.dng{color:var(--red)}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -56,7 +59,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
 .bar{height:6px;background:var(--panel2);position:relative}.bar i{position:absolute;left:0;top:0;bottom:0;background:var(--green)}
 .split{display:grid;grid-template-columns:260px 1fr;gap:28px}.split>div{min-width:0}
 .list a{display:block;padding:9px 10px;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none}.list a.on{background:var(--panel);border-left:2px solid var(--blue)}
-.pay td input{width:76px;padding:3px 5px}.mono{font-family:var(--mono);font-size:12px}
+.pay td{padding:6px 3px}.pay td input{width:62px;padding:3px 5px}.mono{font-family:var(--mono);font-size:12px}
 .toast{position:fixed;bottom:18px;right:18px;background:var(--panel2);border:1px solid var(--line2);padding:10px 14px;z-index:30}
 .cell-sel{background:rgba(91,141,239,.07)}
 @media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.kpi:nth-child(3){border-right:0}.grid2,.grid3{grid-template-columns:1fr}}

@@ -10,7 +10,8 @@
  *   standard Social Security provisional-income rules. No AMT, credits, NIIT, RMDs or early-withdrawal penalties.
  */
 (function (root) {
-  const IRS_2026 = { deferral: 24500, catchup50: 8000, catchup6063: 11250, annualAdditions: 72000, compLimit: 360000, ira: 7500 };
+  // 2026 values: IRS Notice 2025-67 / IR-2025-111; SSA 2026 wage base; Rev. Proc. 2025-32 brackets (incl. OBBBA).
+  const IRS_2026 = { deferral: 24500, catchup50: 8000, catchup6063: 11250, annualAdditions: 72000, compLimit: 360000, ira: 7500, iraCatchup: 1100, rothCatchupWage: 150000, ssWageBase: 184500 };
   const FED_2026 = {
     mfj: { std: 32200, br: [[24800, .10], [100800, .12], [211400, .22], [403550, .24], [512450, .32], [768700, .35], [Infinity, .37]] },
     single: { std: 16100, br: [[12400, .10], [50400, .12], [105700, .22], [201775, .24], [256225, .32], [640600, .35], [Infinity, .37]] }
@@ -25,7 +26,8 @@
     const f = idx(indexPct, year - BASE_YEAR);
     const r = (v, step) => Math.floor(v * f / step) * step;
     return { deferral: r(IRS_2026.deferral, 500), catchup50: r(IRS_2026.catchup50, 500), catchup6063: r(IRS_2026.catchup6063, 500),
-      annualAdditions: r(IRS_2026.annualAdditions, 1000), compLimit: r(IRS_2026.compLimit, 5000), ira: r(IRS_2026.ira, 500) };
+      annualAdditions: r(IRS_2026.annualAdditions, 1000), compLimit: r(IRS_2026.compLimit, 5000), ira: r(IRS_2026.ira, 500),
+      iraCatchup: r(IRS_2026.iraCatchup, 100), rothCatchupWage: r(IRS_2026.rothCatchupWage, 1000), ssWageBase: r(IRS_2026.ssWageBase, 300) };
   }
   function catchUp(age, lim) { return age >= 60 && age <= 63 ? lim.catchup6063 : age >= 50 ? lim.catchup50 : 0; }
 
@@ -39,6 +41,10 @@
     const t = FED_2026[filing] || FED_2026.mfj, f = idx(inflPct, year - BASE_YEAR);
     const taxable = Math.max(0, ordinary - t.std * f);
     return bracketTax(taxable, t.br.map(([top, r]) => [top * f, r])) + Math.max(0, ltcg) * ltcgRate / 100;
+  }
+  /* Employee FICA: 6.2% Social Security up to the wage base + 1.45% Medicare + 0.9% additional Medicare (thresholds not indexed). */
+  function ficaTax(wages, filing, lim) {
+    return 0.062 * Math.min(wages, lim.ssWageBase) + 0.0145 * wages + 0.009 * Math.max(0, wages - (filing === 'single' ? 200000 : 250000));
   }
   function marginalRate(ordinary, filing, year, inflPct) {
     const t = FED_2026[filing] || FED_2026.mfj, f = idx(inflPct, year - BASE_YEAR);
@@ -67,7 +73,7 @@
     const multFor = s => (s === 'BRS' ? 2.0 : 2.5);
     const ageAtYos = y => p.personal.age + (y - m.yos);
     const sepYOS = sc.sepYOS;
-    const avgLast36 = yosEnd => (basePayAt(yosEnd - 1) + basePayAt(yosEnd - 2) + basePayAt(yosEnd - 3)) / 3;
+    const avgLast36 = yosEnd => (basePayAt(yosEnd - 0.5) + basePayAt(yosEnd - 1.5) + basePayAt(yosEnd - 2.5)) / 3;
 
     if (sys === 'CUSTOM' || sc.path === 'custom') {
       const amt = Number(sc.customPensionMonthly ?? m.customPensionMonthly) || 0;
@@ -87,7 +93,7 @@
     if (sc.path === 'guard') {
       const guardYears = Math.max(0, sc.guardEndYOS - sepYOS);
       const goodYears = sepYOS + guardYears;
-      const points = sepYOS * 360 + guardYears * sc.guardPointsPerYear;
+      const points = sepYOS * 365 + guardYears * sc.guardPointsPerYear; // 10 USC 12733: 1 point per active-duty day
       const eqYears = points / 360;
       const startAge = 60 - (sc.guardEarlyCreditYears || 0);
       if (goodYears < 20) return { type: 'reserve', eligible: false, monthlyAtStart: 0, startAge, points, goodYears,
@@ -98,7 +104,7 @@
       const mult = multFor(sys), pct = mult * eqYears;
       return { type: 'reserve', eligible: true, multiplierPct: pct, high3Monthly: basis, monthlyAtStart: basis * pct / 100,
         startAge, points, goodYears, yearsCredited: eqYears,
-        note: `${mult}% x ${points.toFixed(0)} points / 360 (${eqYears.toFixed(2)} equiv. yrs) x High-3; payable at age ${startAge} (gray area until then).` };
+        note: `${mult}% x ${points.toFixed(0)} points / 360 (${eqYears.toFixed(2)} equiv. yrs) x High-3; payable at age ${startAge} (gray area until then). Gray-area longevity raises are not modeled, so this may understate.` };
     }
     return { type: 'none', eligible: false, monthlyAtStart: 0, startAge: null,
       note: `Separating at ${sepYOS} YOS: no active-duty pension (20 years required). TSP balance is kept.` };
@@ -180,14 +186,14 @@
     const rows = [];
     rows.initialTotal = ACCT.reduce((s, k) => s + bal[k], 0);
     let cumGross = 0, cumNet = 0, cumPension = 0, retireWithdrawal = null, depletedAge = null, employerUnvested = 0, airService = 0;
-    let pensionPay = 0;
+    let pensionPay = 0, prevAirPay = 0;
 
     for (let age = age0; age <= 95; age++) {
       const t = age - age0, year = year0 + t, lim = irsLimits(year, A.limitIndexing ?? infl);
       const yos = M.yos + t;
       const R = opts.returns ? opts.returns[t] : (sc.returnPct);
       const retired = age >= sc.retireAge;
-      const row = { age, year, yos: null, phase: [], seat: null, milPay: 0, milAllow: 0, cp: 0, guardPay: 0, airPay: 0, profitSharing: 0, spillCash: 0,
+      const row = { age, year, yos: null, milBase: 0, phase: [], seat: null, milPay: 0, milAllow: 0, cp: 0, guardPay: 0, airPay: 0, profitSharing: 0, spillCash: 0,
         empContrib: 0, govContrib: 0, employerContrib: 0, psToRetire: 0, personalContrib: 0, growth: 0, pension: 0, ss: 0, withdrawal: 0, tax: 0 };
       const add = (k, v, kind) => { bal[k] += v; if (kind) row[kind] += v; };
       const contrib = {}; // account -> contributions this year (for mid-year growth)
@@ -199,6 +205,7 @@
       if (milFrac > 0 && !retired) {
         row.phase.push(sc.path === 'agr' && yos >= (M.agrStartYOS ?? M.yos) ? 'AGR' : 'Active duty'); row.yos = yos;
         const base = basePayAt(yos + 0.5) * 12 * milFrac;
+        row.milBase = base; // FICA applies to basic pay only
         row.milPay = base + (M.specialPayMonthly || 0) * 12 * milFrac * idx(M.payRaise, t);
         row.milAllow = (M.allowancesMonthly || 0) * 12 * milFrac * idx(M.payRaise, t);
         const emp = Math.min(base * (M.tspPct || 0) / 100, lim.deferral + catchUp(age, lim));
@@ -221,7 +228,7 @@
         const f = clamp(sc.guardEndYOS - yos, 0, 1) * clamp(yos + 1 - sc.sepYOS, 0, 1);
         row.phase.push('Guard/Reserve');
         // A drill/AT point pays roughly one day of base pay. shortcut: no reserve TSP contributions modeled.
-        row.guardPay = sc.guardPointsPerYear * f * basePayAt(Math.min(yos, sc.guardEndYOS)) / 30;
+        row.guardPay = Math.max(0, sc.guardPointsPerYear - 15) * f * basePayAt(Math.min(yos, sc.guardEndYOS)) / 30; // 15 membership points are unpaid
       }
       // --- Airline ---
       const airFrac = al ? clamp(Math.min(airEnd, age + 1) - Math.max(airStart, age), 0, 1) : 0;
@@ -237,7 +244,7 @@
         const rr = al.retirement;
         const psRet = ps * (rr.profitSharingToRetirementPct || 0) / 100;
         row.profitSharing = ps - psRet;
-        const elig = Math.min(row.airPay + (rr.eligibleIncludesProfitSharing ? ps : 0), lim.compLimit * airFrac);
+        const elig = Math.min(row.airPay + (rr.eligibleIncludesProfitSharing ? ps : 0), lim.compLimit); // 401(a)(17) is an annual cap, not prorated
         const nec = elig * airlinePct(rr.nonElective, year) / 100;
         const match = elig * Math.min(sc.employeePct, rr.matchCapPct || 0) * (rr.matchRatePct || 0) / 10000;
         const extra = elig * (rr.additionalPct || 0) / 100;
@@ -250,7 +257,10 @@
         const roomAA = Math.max(0, lim.annualAdditions - empBase);
         const toPlan = Math.min(employer, roomAA), spill = employer - toPlan;
         const rs = (p.airline.rothShare || 0) / 100;
-        put('airRoth', emp * rs); put('airTrad', emp * (1 - rs) + toPlan); tradDeferrals += emp * (1 - rs);
+        // SECURE 2.0: catch-ups must be Roth if last year's FICA wages from this employer exceeded the threshold
+        const catchupAmt = emp - empBase, rothCU = prevAirPay > lim.rothCatchupWage ? catchupAmt : catchupAmt * rs;
+        const empRoth = empBase * rs + rothCU, empTrad = emp - empRoth;
+        put('airRoth', empRoth); put('airTrad', empTrad + toPlan); tradDeferrals += empTrad;
         put('cashBalance', cb + (rr.spill === 'cashBalance' ? spill : 0));
         if (rr.spill !== 'cashBalance') row.spillCash = spill;
         row.empContrib += emp; row.employerContrib += toPlan + cb + (rr.spill === 'cashBalance' ? spill : 0) - psRet; row.psToRetire = psRet;
@@ -266,7 +276,7 @@
       // --- Personal savings (until retirement) ---
       if (!retired) for (const k of Object.keys(monthly)) {
         let c = monthly[k] * 12 * idx(cgrow[k] || 0, t);
-        if (k === 'rothIra' || k === 'tradIra') c = Math.min(c, lim.ira + (age >= 50 ? 1000 : 0)); // backdoor Roth assumed for high earners
+        if (k === 'rothIra' || k === 'tradIra') c = Math.min(c, lim.ira + (age >= 50 ? lim.iraCatchup : 0)); // backdoor Roth assumed for high earners
         put(k, c); row.personalContrib += c; if (k === 'tradIra' || k === 'otherTrad') tradDeferrals += 0; // assume non-deductible at pilot incomes
         if (k === 'taxable') taxableBasis += c;
       }
@@ -315,7 +325,9 @@
         row.fedTax = federalTax(earnedOrd + row.pension + ssTax, 0, filing, year, infl, A.ltcgRate);
         row.stateTax = Math.max(0, stateBase) * (P.stateTaxRate || 0) / 100;
       }
-      row.tax = row.fedTax + row.stateTax;
+      row.fica = ficaTax(row.milBase + row.guardPay + row.airPay + row.profitSharing + row.spillCash, filing, lim);
+      row.tax = row.fedTax + row.stateTax + row.fica;
+      prevAirPay = row.airPay + row.profitSharing; // FICA wages from the airline, used next year for the Roth catch-up rule
 
       // Reinvested cash flows (assumptions): share of pension while working, profit sharing, CP, spill paid as cash.
       if (!retired) {
@@ -378,7 +390,7 @@
       portfolioAtRetire: pre.total, portfolioAtRetireReal: pre.total / pre.deflator, balancesAtRetire: pre.balances,
       pensionMonthlyStart: pension.monthlyAtStart, pensionStartAge: pension.startAge, pensionType: pension.type, pensionNote: pension.note,
       lifetimePension, lifetimePensionReal: rows.filter(r => r.age <= 90).reduce((s, r) => s + r.pension / r.deflator, 0),
-      tspAtSeparation: (at(p.personal.age + (sc.sepYOS - p.military.yos)).balances || {}).tspTrad + (at(p.personal.age + (sc.sepYOS - p.military.yos)).balances || {}).tspRoth,
+      tspAtSeparation: (b => b.tspTrad + b.tspRoth)(at(Math.ceil(p.personal.age + sc.sepYOS - p.military.yos) - 1).balances), // end of the year you separate in
       startingFOPay: airRows[0] ? airRows[0].hourly * sc.creditHours : 0, // annualized first-year FO pay
       firstYearAirPay: airRows[0] ? airRows[0].airPay : 0,
       captainPay: caRow ? caRow.airPay : 0, captainAge: caRow ? caRow.age : null,

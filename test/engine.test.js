@@ -23,10 +23,10 @@ t('Separating at 16.5 YOS (no Guard): no pension', () => {
   const s = sim(flat(), { path: 'separate', sepYOS: 16.5, airline: 'DL' });
   assert.equal(s.pension.eligible, false); assert(s.rows.every(r => r.pension === 0));
 });
-t('Reserve: 12 AD yrs + 8 Guard yrs @60 pts = 4800 pts -> 13.33 yrs x 2.5% x High-3, starts age 60', () => {
+t('Reserve: 12 AD yrs x 365 + 8 Guard yrs x 60 = 4860 pts -> 13.5 yrs x 2.5% x High-3, starts age 60', () => {
   const p = flat(); p.military.retirementSystem = 'HIGH3';
   const s = sim(p, { path: 'guard', sepYOS: 12, guardEndYOS: 20, guardPointsPerYear: 60, airline: 'DL' });
-  assert.equal(s.pension.points, 4800); near(s.pension.monthlyAtStart, 10000 * 2.5 * (4800 / 360) / 100, 0.01); assert.equal(s.pension.startAge, 60);
+  assert.equal(s.pension.points, 4860); near(s.pension.monthlyAtStart, 10000 * 2.5 * (4860 / 360) / 100, 0.01); assert.equal(s.pension.startAge, 60);
   assert(s.rows.filter(r => r.age < 60).every(r => r.pension === 0), 'no pension in gray area');
 });
 t('Reserve with < 20 good years: not eligible', () => {
@@ -98,4 +98,64 @@ t('Crossover age found and Monte Carlo runs', () => {
   const mc = E.monteCarlo(p, { path: 'separate', sepYOS: 14, airline: 'DL' }, AIRLINES, { runs: 50 });
   assert(mc.retire.p10 <= mc.retire.p50 && mc.retire.p50 <= mc.retire.p90);
 });
-console.log(`\n${n} tests passed`);
+t('Guard pay: 75 points -> 60 paid days (15 membership points unpaid) x 1/30 monthly base', () => {
+  const r = sim(flat(), { path: 'guard', sepYOS: 12, guardEndYOS: 20, guardPointsPerYear: 75, airline: null }).rows[1];
+  near(r.guardPay, 60 * 10000 / 30, 0.01);
+});
+t('FICA 2026: $200,000 wages MFJ = 6.2% x 184,500 + 1.45% x 200,000 = $14,339', () => {
+  const p = flat(); p.military.yos = 20; p.airline.profitScenario = 'conservative'; p.accounts = [];
+  const db = JSON.parse(JSON.stringify(AIRLINES)); const dl = db.find(a => a.id === 'DL');
+  dl.pay.table['737'].fo = Array(12).fill(200); dl.pay.cbaRaisePct = 0; dl.pay.firstYearHours = 1;
+  const r = E.simulate(p, { path: 'separate', sepYOS: 20, airline: 'DL', creditHours: 1000 }, db, { startYear: 2026 }).rows[0];
+  near(r.fica, 0.062 * 184500 + 0.0145 * 200000, 0.01);
+});
+t('401(a)(17) is not prorated in a partial airline year', () => {
+  const p = flat(); p.airline.profitScenario = 'conservative';
+  const db = JSON.parse(JSON.stringify(AIRLINES)); const dl = db.find(a => a.id === 'DL');
+  dl.pay.table['737'].fo = Array(12).fill(500); dl.pay.cbaRaisePct = 0; dl.pay.firstYearHours = 1;
+  const r = E.simulate(p, { path: 'separate', sepYOS: 12.5, airline: 'DL', creditHours: 1000, employeePct: 0 }, db, { startYear: 2026 }).rows[0];
+  near(r.airPay, 250000, 0.01); near(r.employerContrib, 250000 * 0.18, 0.01);
+});
+t('SECURE 2.0: catch-up goes to Roth when prior-year airline wages > $150,000', () => {
+  const p = flat(); p.personal.age = 52; p.airline.employeePct = 50; p.airline.rothShare = 0; p.airline.profitScenario = 'conservative'; p.accounts = [];
+  const s = sim(p, { path: 'separate', sepYOS: 12, airline: 'DL', retireAge: 60 });
+  const r2 = s.rows[2], r1 = s.rows[1]; // year 2: prior-year pay > 150k
+  assert(r1.airPay > 150000); assert(r2.balances.airRoth > 0, 'catch-up landed in Roth');
+});
+t('IRA contribution capped at $7,500 + $1,100 catch-up at 50+ (2026)', () => {
+  const p = flat(); p.personal.age = 50; p.accounts = [{ type: 'roth_ira', balance: 0, monthly: 2000 }]; p.military.tspTrad = 0; p.military.tspRoth = 0; p.military.tspPct = 0; p.military.retirementSystem = 'HIGH3';
+  near(sim(p, { path: 'ad', sepYOS: 20 }).rows[0].personalContrib, 8600, 0.01);
+});
+
+// ---- TSP statement parser ----
+const { parseTspStatement } = require('../src/tsp-import.js');
+const SAMPLE = `Thrift Savings Plan
+Quarterly Statement for Uniformed Services
+Statement period 07/01/2026 - 09/30/2026
+Balances by source Traditional Roth Total
+Your contributions 61,250.10 48,102.55 109,352.65
+Agency automatic (1%) contributions 12,410.22 0.00 12,410.22
+Agency matching contributions 36,880.40 0.00 36,880.40
+Total 110,540.72 48,102.55 158,643.27
+Your investments
+G Fund $7,932.16 5.0%
+C Fund $111,050.29 70.0%
+S Fund $23,796.49 15.0%
+I Fund $15,864.33 10.0%
+Your contribution elections
+Traditional 3% of basic pay
+Roth 2% of basic pay`;
+t('TSP statement: balances, allocation, elections, date', () => {
+  const r = parseTspStatement(SAMPLE);
+  near(r.tspTrad, 110540.72, 0.001); near(r.tspRoth, 48102.55, 0.001); near(r.total, 158643.27, 0.001);
+  assert.equal(r.allocation, 'G Fund 5% / C Fund 70% / S Fund 15% / I Fund 10%');
+  assert.equal(r.tspPct, 5); assert.equal(r.tspRothShare, 40); assert.equal(r.asOf, '09/30/2026');
+});
+t('TSP statement: labeled balances and L fund dollars -> allocation from dollars', () => {
+  const r = parseTspStatement('Traditional balance: $80,000.00\nRoth balance: $20,000.00\nL 2050 $60,000.00\nC Fund $40,000.00\nContribution rate 6% of basic pay');
+  assert.equal(r.tspTrad, 80000); assert.equal(r.tspRoth, 20000); assert.equal(r.allocation, 'C Fund 40% / L 2050 60%'); assert.equal(r.tspPct, 6);
+});
+t('TSP statement: total only -> all Traditional, with a note', () => {
+  const r = parseTspStatement('Account balance $12,345.67'); assert.equal(r.tspTrad, 12345.67); assert.equal(r.tspRoth, 0); assert(r.notes.length);
+});
+console.log(`${n} tests passed (incl. parser)`);
