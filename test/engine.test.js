@@ -74,8 +74,8 @@ t('Captain upgrade happens after upgradeYears of airline service', () => {
   const air = s.rows.filter(r => r.airPay > 0); assert.equal(air[4].seat, 'First Officer'); assert.equal(air[5].seat, 'Captain');
 });
 t('New hire is paid first-year rate, not top of scale', () => {
-  const s = sim(flat(), { path: 'separate', sepYOS: 14, airline: 'AA' });
-  const r = s.rows.find(r => r.airPay > 0); near(r.hourly, 113 * Math.pow(1.04, r.year - 2026), 0.01); // yr-1 rate plus CBA raises to entry year
+  const s = sim(flat(), { path: 'separate', sepYOS: 14, airline: 'DL' });
+  const r = s.rows.find(r => r.airPay > 0); near(r.hourly, 125.52 * Math.pow(1.04, r.year - 2026), 0.01); // yr-1 rate plus CBA raises to entry year
 });
 t('Social Security claim factors: 62 -> 70%, 67 -> 100%, 70 -> 124%', () => {
   near(E.ssClaimFactor(62), 0.70, 1e-9); near(E.ssClaimFactor(67), 1, 1e-9); near(E.ssClaimFactor(70), 1.24, 1e-9);
@@ -180,3 +180,7 @@ t('Airline savings %: invested into taxable brokerage', () => {
   const r = sim(p, { path: 'separate', sepYOS: 12, airline: 'DL' }).rows[0]; near(r.airSave, r.airPay * 0.1, 0.01);
 });
 console.log(`${n} tests passed (incl. parser)`);
+t('Delta 2026 737 FO table: yr 2 = $192.22/hr, yr 12 = $265.19/hr (PWA)', () => {
+  const dl = AIRLINES.find(a => a.id === 'DL');
+  near(E.hourlyRate(dl, '737', 'fo', 1, 2026), 192.22, 0.001); near(E.hourlyRate(dl, '737', 'fo', 11, 2026), 265.19, 0.001);
+});

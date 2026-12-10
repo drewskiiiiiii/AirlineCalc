@@ -794,6 +794,11 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
             <p class="dim" style="margin:6px 0 0">${{ wealth: 'Total wealth = invested portfolio + present value of remaining pension. Gross pay is not wealth until it is saved.', portfolio: 'All investment accounts, after withdrawals in retirement.', cash: 'Pay, pension, VA and Social Security after estimated taxes, each year.' }[ui.qChart]}</p>
             <div class="strip">${[['Leave active duty', `age ${ageFmt(sepAge)}`], ['Captain upgrade', capE ? `age ${capE}` : '—'], ['Years as Captain', capE ? `${Math.max(0, air65 - capE)} (vs ${capP ? Math.max(0, air65 - capP) : 0})` : '—'], ['FAA retirement', `age ${air65}`]].map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join('')}</div>
           </div>
+          <div class="card"><details><summary><b>How airline pay is calculated</b> <span class="muted">· ${ui.qPath === 'early' ? 'leave early' : 'stay to 20'} path, ${esc(airlineName(a.primary))} ${esc(a.aircraft)}</span></summary>
+            <p class="muted" style="margin:8px 0">Pay = hourly rate for your seat and longevity year × credit hours. First year credits ${Math.round((S.db.find(x => x.id === a.primary)?.pay.firstYearHours ?? 1) * 100)}% of normal hours (training). Partial years are prorated. Rates are the 2026 table, raised ${S.db.find(x => x.id === a.primary)?.pay.cbaRaisePct}%/yr after 2026. Amounts are nominal. <a href="#airlines" data-act="go" data-arg="airlines">See or edit the rate table</a></p>
+            <div class="tbl-scroll" style="max-height:320px"><table><thead><tr><th>Year</th><th>Age</th><th>Seat</th><th>Pay yr</th><th>$/hr</th><th>Credit hrs</th><th>Airline pay</th></tr></thead><tbody>
+            ${act.rows.filter(r => r.airPay > 0).map(r => `<tr><td>${r.year}</td><td>${r.age}</td><td>${r.seat === 'Captain' ? 'CA' : 'FO'}</td><td>${r.payYear}</td><td>${r.hourly.toFixed(2)}</td><td>${Math.round(r.creditHrs)}</td><td>${money(r.airPay, 1)}</td></tr>`).join('')}
+            </tbody></table></div></details></div>
           <div class="card"><h3>Key milestones</h3><div class="ms">${ms.map(([, c, t, d]) => `<div><i style="background:${C[c]}"></i><b>${t}</b><p>${d}</p></div>`).join('')}</div></div>
           <div class="g2">
             <div class="card"><h3 class="blue">Cost of one more year in uniform</h3><p class="muted">Leaving at ${m.sepYOS + 1} instead of ${m.sepYOS} YOS pushes airline seniority back a year, which means one fewer year at top Captain pay before 65.</p><div class="big ${yearCost >= 0 ? 'neg' : 'pos'}">${yearCost >= 0 ? '−' : '+'}${money(Math.abs(yearCost))}</div><small class="dim">change in wealth at ${air65}</small></div>
@@ -925,6 +930,15 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
     // airlines added to the built-in DB after the user's copy was saved
     for (const a of AirlineDB.AIRLINES) if (!S.db.find(x => x.id === a.id)) S.db.push(clone(a));
     if (!p) await Store.set('airlines', S.db);
+    const dbv = await Store.get('airlinesVersion');
+    if (db && dbv !== AirlineDB.AIRLINE_DB_VERSION) setTimeout(async () => {
+      if (confirm('Updated airline pay tables are available (2026 Delta/United contract rates, corrected year-by-year steps).\n\nReplace the pay tables in your saved airline database? Your contribution rates and other edits stay as they are.')) {
+        for (const a of S.db) { const b = AirlineDB.AIRLINES.find(x => x.id === a.id); if (b) a.pay = clone(b.pay); }
+        S.cache.clear(); save(); render(); toast('Pay tables updated');
+      }
+      Store.set('airlinesVersion', AirlineDB.AIRLINE_DB_VERSION);
+    }, 300);
+    else Store.set('airlinesVersion', AirlineDB.AIRLINE_DB_VERSION);
     const h = location.hash.slice(1); if (VIEW_FN[h]) S.view = h;
     render();
     window.addEventListener('resize', () => { clearTimeout(S.rt); S.rt = setTimeout(render, 200); });

@@ -243,6 +243,7 @@
         const hours = sc.creditHours * (airService < 1 ? (al.pay.firstYearHours ?? 1) : 1);
         row.airPay = hourlyRate(al, sc.aircraft, seat, longevity, year) * hours * airFrac;
         row.hourly = hourlyRate(al, sc.aircraft, seat, longevity, year);
+        row.payYear = Math.min(longevity, 11) + 1; row.creditHrs = hours * airFrac;
         row.perDiem = (p.airline.perDiemAnnual || 0) * idx(infl, t) * airFrac; // non-taxable under an accountable plan; not plan compensation
         row.airSave = row.airPay * (p.airline.savePct || 0) / 100; // extra saving into the taxable brokerage beyond the 401(k)
         if (row.airSave > 0) { put('taxable', row.airSave); taxableBasis += row.airSave; row.personalContrib += row.airSave; }

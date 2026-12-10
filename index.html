@@ -110,20 +110,25 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
  * "estimate" (app placeholder - VERIFY before relying on it).
  * Researched 2026-12-10. Nothing here is a guaranteed benefit. */
 (function (root) {
-  // Pay scale shape: first-year FO rate is flat across fleets; years 2-12 interpolate
-  // toward the 12-year rate. shortcut: interpolated shape, replace with the real CBA table.
-  function scale(y1, y12, jump) {
-    const out = [y1];
-    const y2 = y1 + jump * (y12 - y1);
-    for (let i = 1; i < 12; i++) out.push(+(y2 + (y12 - y2) * (i - 1) / 10).toFixed(2));
-    return out;
-  }
-  function fleet(fo1, ca12, foRatio) {
-    const fo12 = ca12 * foRatio;
-    return { fo: scale(fo1, fo12, 0.72), ca: scale(ca12 * 0.93, ca12, 0) };
+  // 2026 hourly rates by longevity year 1-12. Delta and United rates are identical under
+  // their 2023 contracts (rotatepilot.com transcription of the PWA/UPA, checked 2026-12-10).
+  const NB = { fo: [125.52, 192.22, 224.85, 230.32, 235.86, 241.75, 248.51, 254.25, 256.97, 260.44, 262.83, 265.19], ca: [356.46, 359.23, 362.07, 365.00, 367.95, 370.84, 373.73, 376.65, 379.59, 382.47, 385.40, 388.27] };
+  const NB9 = { fo: [125.52, 193.02, 225.86, 231.32, 236.88, 242.91, 249.70, 255.47, 258.21, 261.73, 264.13, 266.58], ca: [358.02, 360.83, 363.66, 366.61, 369.59, 372.56, 375.48, 378.42, 381.43, 384.27, 387.28, 390.30] };
+  const B757 = { fo: [125.52, 198.62, 232.42, 238.10, 243.92, 250.02, 256.92, 262.94, 265.60, 270.01, 273.34, 276.56], ca: [368.14, 371.26, 374.27, 377.31, 380.51, 383.48, 386.33, 389.52, 392.29, 396.50, 400.77, 404.92] };
+  const WB = { fo: [125.52, 239.41, 280.15, 286.94, 293.79, 301.24, 309.61, 316.72, 320.17, 324.52, 327.42, 330.44], ca: [443.85, 447.45, 451.12, 454.76, 458.40, 462.00, 465.64, 469.22, 472.87, 476.47, 480.09, 483.74] };
+  const r2 = v => +v.toFixed(2);
+  // American: published 2024 rates raised 4%/yr to 2026 (estimate; lands on the DL/UA 2026 rates).
+  const aa = t => ({ fo: t.fo.map(v => r2(v * 1.0816)), ca: t.ca.map(v => r2(v * 1.0816)) });
+  // Where no table is published, scale the Delta narrowbody curve to the known yr-1 FO and 12-yr CA rates.
+  // shortcut: borrowed curve shape, replace with the airline's own table when it is published.
+  function fleet(fo1, ca12) {
+    const fo12 = ca12 * NB.fo[11] / NB.ca[11];
+    return { fo: NB.fo.map(v => r2(fo1 + (fo12 - fo1) * (v - NB.fo[0]) / (NB.fo[11] - NB.fo[0]))), ca: NB.ca.map(v => r2(ca12 * v / NB.ca[11])) };
   }
 
-  const AIRLINE_DB_VERSION = '2026-12-10';
+  const AS_NB = { fo: [129.71, 192.43, 222.51, 231.28, 240.23, 246.98, 253.49, 259.21, 261.68, 265.72, 267.90, 270.14], ca: [360.08, 362.87, 365.65, 368.45, 371.24, 374.03, 376.82, 379.61, 382.40, 385.20, 387.98, 390.77] };
+
+  const AIRLINE_DB_VERSION = '2026-12-10b';
 
   const AIRLINES = [
     {
@@ -149,9 +154,9 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         note: 'Paid ~8.9% of eligible earnings for 2025 (AeroCorner). Historical/optimistic values are app assumptions, not published figures.'
       },
       pay: {
-        status: 'secondary/estimate', cbaRaisePct: 4, firstYearHours: 0.85,
-        note: 'FO yr-1 ~$118/hr and widebody 12-yr CA >$465/hr (AeroCorner 2026). Narrowbody and intermediate years are estimates - replace with the current pay table.',
-        table: { '737': fleet(118, 401, 0.68), 'A320': fleet(118, 401, 0.68), '757/767': fleet(118, 430, 0.68), '777/787': fleet(118, 465, 0.68) }
+        status: 'secondary', cbaRaisePct: 4, firstYearHours: 0.85,
+        note: '2026 PWA rates per rotatepilot.com (checked 2026-12-10): 737/A320 = 737-800 row, 757/767 = 757/767-300 row, 777/787 = widebody row. Verify against the current PWA.',
+        table: { '737': NB, 'A320': NB, '757/767': B757, '777/787': WB }
       },
       defaults: { creditHours: 950, upgradeYears: 8 },
       notes: [
@@ -182,8 +187,8 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       },
       pay: {
         status: 'secondary/estimate', cbaRaisePct: 4, firstYearHours: 0.85,
-        note: 'FO yr-1 $125.52 and 777/787 CA12 $483.74 (2026, AeroCorner). Other fleets estimated.',
-        table: { '737': fleet(125.52, 412, 0.68), 'A320': fleet(125.52, 412, 0.68), '757/767': fleet(125.52, 445, 0.68), '777/787': fleet(125.52, 483.74, 0.68) }
+        note: 'January 2026 UPA rates per rotatepilot.com (checked 2026-12-10): 737/A320 = 737-800/A320 row, 757/767 = 757/767/A321neo row, 777/787 = widebody row.',
+        table: { '737': NB, 'A320': NB, '757/767': B757, '777/787': WB }
       },
       defaults: { creditHours: 950, upgradeYears: 8 },
       notes: ['Confirm current MBCBP implementation and the eligible-earnings definition with UPA retirement committee materials.']
@@ -211,8 +216,11 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       },
       pay: {
         status: 'secondary/estimate', cbaRaisePct: 4, firstYearHours: 0.85,
-        note: '737 FO12 $266.58 / CA12 $402.01, WB CA12 ~$465.13 (2026, Aviation A2Z); FO yr-1 ~$113 (AeroCorner). Others estimated.',
-        table: { '737': fleet(113, 402.01, 0.663), 'A320': fleet(113, 402.01, 0.663), '757/767': fleet(113, 432, 0.663), '777/787': fleet(113, 465.13, 0.663) }
+        note: 'ESTIMATE: published 1 Jan 2024 rates (rotatepilot.com) raised 4%/yr to 2026; no 2026 table found. 757/767 uses the A321neo/MAX 10 row, as the contract does.',
+        table: { '737': aa({ fo: [116.05, 178.45, 208.82, 213.87, 219.01, 224.58, 230.87, 236.20, 238.73, 241.98, 244.20, 246.47], ca: [331.01, 333.61, 336.23, 338.95, 341.71, 344.44, 347.16, 349.87, 352.65, 355.28, 358.06, 360.85] }),
+          'A320': aa({ fo: [116.05, 178.45, 208.82, 213.87, 219.01, 224.58, 230.87, 236.20, 238.73, 241.98, 244.20, 246.47], ca: [331.01, 333.61, 336.23, 338.95, 341.71, 344.44, 347.16, 349.87, 352.65, 355.28, 358.06, 360.85] }),
+          '757/767': aa({ fo: [116.05, 183.63, 214.89, 220.13, 225.52, 231.16, 237.53, 243.10, 245.56, 249.64, 252.71, 255.69], ca: [340.36, 343.25, 346.03, 348.84, 351.81, 354.55, 357.17, 360.13, 362.69, 366.59, 370.54, 374.36] }),
+          '777/787': aa({ fo: [116.05, 221.35, 259.02, 265.29, 271.63, 278.51, 286.26, 292.82, 296.02, 300.04, 302.72, 305.50], ca: [410.37, 413.70, 417.09, 420.44, 423.82, 427.14, 430.51, 433.83, 437.19, 440.53, 443.87, 447.24] }) }
       },
       defaults: { creditHours: 950, upgradeYears: 8 },
       notes: ['Pre-May-2026 rate (17%) is an assumption. Verify eligible-earnings definition and spill handling with APA.']
@@ -239,8 +247,8 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       },
       pay: {
         status: 'secondary/estimate', cbaRaisePct: 4, firstYearHours: 0.85,
-        note: 'Trip-for-pay rates expressed per hour: FO yr-1 $125.90, CA12 $343.14 (2026). Single-fleet 737 operator; other fleets fall back to 737.',
-        table: { '737': fleet(125.90, 343.14, 0.68) }
+        note: 'Trip-for-pay rates expressed per hour: FO yr-1 $125.90, CA12 $343.14 (2026). Single-fleet 737 operator. Years 2-11 follow the Delta curve shape (estimate).',
+        table: { '737': fleet(125.90, 343.14) }
       },
       defaults: { creditHours: 1000, upgradeYears: 6 },
       notes: ['Southwest pay is trip-for-pay; credit hours default higher. Verify the 401(k) and MBCBP percentages with SWAPA.']
@@ -267,8 +275,8 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
       },
       pay: {
         status: 'estimate', cbaRaisePct: 4, firstYearHours: 0.85,
-        note: 'FO yr-1 $129.71 (Alaska careers via AeroCorner). Captain rates are estimates pending the JCBA.',
-        table: { '737': fleet(129.71, 350, 0.68), 'A320': fleet(129.71, 350, 0.68), '777/787': fleet(129.71, 400, 0.68) }
+        note: '737/A320: 1 Sep 2026 rates per rotatepilot.com (4% step; a market-rate adjustment could be higher). 777/787 is an estimate pending the JCBA.',
+        table: { '737': AS_NB, 'A320': AS_NB, '777/787': fleet(129.71, 450) }
       },
       defaults: { creditHours: 950, upgradeYears: 7 },
       notes: ['Employer contribution is set to 0% until you enter the verified JCBA value. Alaska results are flagged "needs input" in comparisons.']
@@ -566,6 +574,7 @@ details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:9px 0
         const hours = sc.creditHours * (airService < 1 ? (al.pay.firstYearHours ?? 1) : 1);
         row.airPay = hourlyRate(al, sc.aircraft, seat, longevity, year) * hours * airFrac;
         row.hourly = hourlyRate(al, sc.aircraft, seat, longevity, year);
+        row.payYear = Math.min(longevity, 11) + 1; row.creditHrs = hours * airFrac;
         row.perDiem = (p.airline.perDiemAnnual || 0) * idx(infl, t) * airFrac; // non-taxable under an accountable plan; not plan compensation
         row.airSave = row.airPay * (p.airline.savePct || 0) / 100; // extra saving into the taxable brokerage beyond the 401(k)
         if (row.airSave > 0) { put('taxable', row.airSave); taxableBasis += row.airSave; row.personalContrib += row.airSave; }
@@ -1856,6 +1865,11 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
             <p class="dim" style="margin:6px 0 0">${{ wealth: 'Total wealth = invested portfolio + present value of remaining pension. Gross pay is not wealth until it is saved.', portfolio: 'All investment accounts, after withdrawals in retirement.', cash: 'Pay, pension, VA and Social Security after estimated taxes, each year.' }[ui.qChart]}</p>
             <div class="strip">${[['Leave active duty', `age ${ageFmt(sepAge)}`], ['Captain upgrade', capE ? `age ${capE}` : '—'], ['Years as Captain', capE ? `${Math.max(0, air65 - capE)} (vs ${capP ? Math.max(0, air65 - capP) : 0})` : '—'], ['FAA retirement', `age ${air65}`]].map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join('')}</div>
           </div>
+          <div class="card"><details><summary><b>How airline pay is calculated</b> <span class="muted">· ${ui.qPath === 'early' ? 'leave early' : 'stay to 20'} path, ${esc(airlineName(a.primary))} ${esc(a.aircraft)}</span></summary>
+            <p class="muted" style="margin:8px 0">Pay = hourly rate for your seat and longevity year × credit hours. First year credits ${Math.round((S.db.find(x => x.id === a.primary)?.pay.firstYearHours ?? 1) * 100)}% of normal hours (training). Partial years are prorated. Rates are the 2026 table, raised ${S.db.find(x => x.id === a.primary)?.pay.cbaRaisePct}%/yr after 2026. Amounts are nominal. <a href="#airlines" data-act="go" data-arg="airlines">See or edit the rate table</a></p>
+            <div class="tbl-scroll" style="max-height:320px"><table><thead><tr><th>Year</th><th>Age</th><th>Seat</th><th>Pay yr</th><th>$/hr</th><th>Credit hrs</th><th>Airline pay</th></tr></thead><tbody>
+            ${act.rows.filter(r => r.airPay > 0).map(r => `<tr><td>${r.year}</td><td>${r.age}</td><td>${r.seat === 'Captain' ? 'CA' : 'FO'}</td><td>${r.payYear}</td><td>${r.hourly.toFixed(2)}</td><td>${Math.round(r.creditHrs)}</td><td>${money(r.airPay, 1)}</td></tr>`).join('')}
+            </tbody></table></div></details></div>
           <div class="card"><h3>Key milestones</h3><div class="ms">${ms.map(([, c, t, d]) => `<div><i style="background:${C[c]}"></i><b>${t}</b><p>${d}</p></div>`).join('')}</div></div>
           <div class="g2">
             <div class="card"><h3 class="blue">Cost of one more year in uniform</h3><p class="muted">Leaving at ${m.sepYOS + 1} instead of ${m.sepYOS} YOS pushes airline seniority back a year, which means one fewer year at top Captain pay before 65.</p><div class="big ${yearCost >= 0 ? 'neg' : 'pos'}">${yearCost >= 0 ? '−' : '+'}${money(Math.abs(yearCost))}</div><small class="dim">change in wealth at ${air65}</small></div>
@@ -1987,6 +2001,15 @@ ${field('military.vaRating', 'VA disability rating', { options: [[0, 'None'], [1
     // airlines added to the built-in DB after the user's copy was saved
     for (const a of AirlineDB.AIRLINES) if (!S.db.find(x => x.id === a.id)) S.db.push(clone(a));
     if (!p) await Store.set('airlines', S.db);
+    const dbv = await Store.get('airlinesVersion');
+    if (db && dbv !== AirlineDB.AIRLINE_DB_VERSION) setTimeout(async () => {
+      if (confirm('Updated airline pay tables are available (2026 Delta/United contract rates, corrected year-by-year steps).\n\nReplace the pay tables in your saved airline database? Your contribution rates and other edits stay as they are.')) {
+        for (const a of S.db) { const b = AirlineDB.AIRLINES.find(x => x.id === a.id); if (b) a.pay = clone(b.pay); }
+        S.cache.clear(); save(); render(); toast('Pay tables updated');
+      }
+      Store.set('airlinesVersion', AirlineDB.AIRLINE_DB_VERSION);
+    }, 300);
+    else Store.set('airlinesVersion', AirlineDB.AIRLINE_DB_VERSION);
     const h = location.hash.slice(1); if (VIEW_FN[h]) S.view = h;
     render();
     window.addEventListener('resize', () => { clearTimeout(S.rt); S.rt = setTimeout(render, 200); });
